@@ -1,0 +1,100 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<TcPlcObject Version="1.1.0.1">
+  <POU Name="FB_Conveyor" Id="{c0ffee00-0000-4000-8000-000000000001}" SpecialFunc="None">
+    <Declaration><![CDATA[FUNCTION_BLOCK FB_Conveyor
+VAR
+    _speed : LREAL;
+    _isRunning : BOOL;
+    _faultCount : INT;
+END_VAR
+]]></Declaration>
+    <Implementation>
+      <ST><![CDATA[]]></ST>
+    </Implementation>
+    <Folder Name="Commands" Id="{c0ffee00-0000-4000-8000-000000000101}" />
+    <Folder Name="Helpers" Id="{c0ffee00-0000-4000-8000-000000000102}" />
+    <Folder Name="Properties" Id="{c0ffee00-0000-4000-8000-000000000103}" />
+    <Method Name="Start" Id="{c0ffee00-0000-4000-8000-000000000002}" FolderPath="Commands\">
+      <Declaration><![CDATA[METHOD Start : BOOL
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[_isRunning := TRUE;
+Start := TRUE;
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Stop" Id="{c0ffee00-0000-4000-8000-000000000003}" FolderPath="Commands\">
+      <Declaration><![CDATA[METHOD Stop : BOOL
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[_isRunning := FALSE;
+_speed := 0;
+Stop := TRUE;
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="UpdateSpeed" Id="{c0ffee00-0000-4000-8000-000000000004}" FolderPath="Helpers\">
+      <Declaration><![CDATA[METHOD PRIVATE UpdateSpeed
+VAR_INPUT
+    requestedSpeed : LREAL;
+END_VAR
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF NOT _isRunning THEN
+    RETURN;
+END_IF
+
+_speed := requestedSpeed;
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="ClearFaults" Id="{c0ffee00-0000-4000-8000-000000000005}" FolderPath="Commands\">
+      <Declaration><![CDATA[METHOD ClearFaults : BOOL
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[_faultCount := 0;
+ClearFaults := TRUE;
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="LogState" Id="{c0ffee00-0000-4000-8000-000000000006}" FolderPath="Helpers\">
+      <Declaration><![CDATA[METHOD PRIVATE LogState
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[// Diagnostics only.
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="CheckLimits" Id="{c0ffee00-0000-4000-8000-000000000007}" FolderPath="Helpers\">
+      <Declaration><![CDATA[METHOD PRIVATE CheckLimits : BOOL
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[IF _speed > 2.0 THEN
+_faultCount := _faultCount + 1;
+END_IF
+CheckLimits := _faultCount = 0;
+]]></ST>
+      </Implementation>
+    </Method>
+    <Method Name="Jog" Id="{c0ffee00-0000-4000-8000-000000000008}" FolderPath="Commands\">
+      <Declaration><![CDATA[METHOD Jog
+]]></Declaration>
+      <Implementation>
+        <ST><![CDATA[_speed := 0.1;
+]]></ST>
+      </Implementation>
+    </Method>
+    <Property Name="IsRunning" Id="{c0ffee00-0000-4000-8000-000000000020}" FolderPath="Properties\">
+      <Declaration><![CDATA[PROPERTY IsRunning : BOOL
+]]></Declaration>
+      <Get Name="Get" Id="{c0ffee00-0000-4000-8000-000000000021}">
+        <Declaration><![CDATA[
+]]></Declaration>
+        <Implementation>
+          <ST><![CDATA[IsRunning := _isRunning;
+]]></ST>
+        </Implementation>
+      </Get>
+    </Property>
+  </POU>
+</TcPlcObject>

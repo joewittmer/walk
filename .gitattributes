@@ -1,0 +1,4 @@
+* text=auto
+# Fixtures are real TwinCAT files from git history; keep their bytes exactly.
+tests/**/Fixtures/** -text
+*.sh text eol=lf

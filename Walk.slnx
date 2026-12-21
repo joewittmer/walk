@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Walk.App/Walk.App.csproj" />
+    <Project Path="src/Walk.Cli/Walk.Cli.csproj" />
+    <Project Path="src/Walk.Core/Walk.Core.csproj" />
+    <Project Path="src/Walk.TwinCat/Walk.TwinCat.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Walk.App.Tests/Walk.App.Tests.csproj" />
+    <Project Path="tests/Walk.Tests/Walk.Tests.csproj" />
+  </Folder>
+</Solution>
