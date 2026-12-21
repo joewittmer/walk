@@ -1,0 +1,169 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - v*
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to build and release, such as v1.0.0.0
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      value: ${{ steps.version.outputs.value }}
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Match the tag to the version
+        id: version
+        run: |
+          version="${TAG#v}"
+          declared="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props)"
+          if [ "$version" != "$declared" ]; then
+              echo "The tag $TAG doesn't match the version $declared in Directory.Build.props." >&2
+              exit 1
+          fi
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    runs-on: windows-2025
+    env:
+      VERSION: ${{ needs.version.outputs.value }}
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        run: dotnet test Walk.slnx --configuration Release
+
+      - name: Build the installer
+        shell: pwsh
+        run: .\installer\build.ps1 -OutputDirectory artifacts\release
+
+      - name: Build the zip
+        shell: pwsh
+        run: |
+          $portable = "artifacts\portable\walk-$env:VERSION-win-x64"
+          New-Item -ItemType Directory -Force $portable | Out-Null
+          Copy-Item artifacts\publish\win-x64\walk.exe, artifacts\publish\win-x64\walk-cli.exe, LICENSE, README.md $portable
+          Compress-Archive -Path "$portable\*" -DestinationPath "artifacts\release\walk-$env:VERSION-win-x64.zip"
+
+      - name: Install, run walk-cli and uninstall
+        shell: pwsh
+        run: |
+          $installDirectory = Join-Path $env:RUNNER_TEMP 'walk-install-test'
+          $setup = Get-Item "artifacts\release\walk-$env:VERSION-win-x64-setup.exe"
+          $process = Start-Process $setup.FullName -Wait -PassThru -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$installDirectory")
+          if ($process.ExitCode -ne 0) {
+              throw "Setup exited with code $($process.ExitCode)."
+          }
+
+          $systemPath = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | ForEach-Object { $_.TrimEnd('\') }
+          if ($systemPath -notcontains $installDirectory) {
+              throw 'Setup did not add walk to the system PATH.'
+          }
+          & (Join-Path $installDirectory 'walk-cli.exe') diff --summary --repo $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) {
+              throw "walk-cli exited with code $LASTEXITCODE."
+          }
+
+          $process = Start-Process (Join-Path $installDirectory 'unins000.exe') -Wait -PassThru -ArgumentList @(
+              '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($process.ExitCode -ne 0) {
+              throw "The uninstaller exited with code $($process.ExitCode)."
+          }
+          $systemPath = [Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | ForEach-Object { $_.TrimEnd('\') }
+          if ($systemPath -contains $installDirectory) {
+              throw 'The uninstaller did not take walk off the system PATH.'
+          }
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: walk-win-x64
+          path: artifacts/release/*
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    runs-on: macos-15
+    strategy:
+      matrix:
+        architecture: [arm64, x64]
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test on this Mac's architecture
+        if: matrix.architecture == 'arm64'
+        run: dotnet test Walk.slnx --configuration Release
+
+      - name: Build the app and disk image
+        run: bash installer/build-macos.sh ${{ matrix.architecture }}
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: walk-macos-${{ matrix.architecture }}
+          path: artifacts/macos-${{ matrix.architecture }}/*.dmg
+          if-no-files-found: error
+
+  release:
+    needs: [version, windows, macos]
+    runs-on: ubuntu-24.04
+    env:
+      VERSION: ${{ needs.version.outputs.value }}
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ env.TAG }}
+
+      - name: Download the builds
+        uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: Write checksums and notes
+        run: |
+          (cd release && sha256sum walk-* > SHA256SUMS.txt)
+          awk -v heading="### $VERSION" '$0 == heading { found = 1; next } found && /^##/ { exit } found' CHANGELOG.md > notes.md
+          if [ ! -s notes.md ]; then
+              echo "CHANGELOG.md has no entry for $VERSION." >&2
+              exit 1
+          fi
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$TAG" release/* --verify-tag --title "walk $VERSION" --notes-file notes.md

@@ -8,13 +8,13 @@ setup window checks for Claude Code, installs it if it is missing, signs you in,
 
 ## Windows
 
-1. Download `walk-<version>-win-x64-setup.exe` from the latest release.
+1. Download `walk-<version>-win-x64-setup.exe` from the [latest release](https://github.com/joewittmer/walk/releases/latest).
 2. Run it. It installs walk with a Start menu entry, and puts `walk` and `walk-cli` on the `PATH`.
 3. The first time, Windows warns about it. See [First launch](#first-launch).
 
 ## macOS
 
-1. Download the disk image for your Mac from the latest release: `walk-<version>-macos-arm64.dmg` for Apple silicon,
+1. Download the disk image for your Mac from the [latest release](https://github.com/joewittmer/walk/releases/latest): `walk-<version>-macos-arm64.dmg` for Apple silicon,
    or `walk-<version>-macos-x64.dmg` for Intel.
 2. Open it and drag walk to Applications.
 3. The first time, macOS blocks it. See [First launch](#first-launch).
@@ -28,6 +28,9 @@ differs a little between versions; where to click doesn't.
 ### Windows
 
 When **Windows protected your PC** appears for the setup file, click **More info**, then **Run anyway**.
+
+The release also has `walk-<version>-win-x64.zip`, to run walk without installing it. Before unzipping it, open its
+**Properties** and tick **Unblock**, or Windows warns about each file in it.
 
 ### macOS
 
