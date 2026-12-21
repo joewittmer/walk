@@ -13,7 +13,7 @@ instead, see [Install walk](install.md).
 ## Build, test and run
 
 ```powershell
-git clone https://bitbucket.org/joewittmer/walk.git
+git clone https://github.com/joewittmer/walk.git
 cd walk
 dotnet build Walk.slnx
 dotnet test Walk.slnx
