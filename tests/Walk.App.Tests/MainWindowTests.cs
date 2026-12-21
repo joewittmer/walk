@@ -526,20 +526,9 @@ public class MainWindowTests
     public async Task Test_AskAsync_SignedInClaudeCode_ShowsTheQuestionAndTheAnswer()
     {
         // Arrange
-        var claude = Path.Combine(_root + "-claude", "claude.cmd");
-        Directory.CreateDirectory(Path.GetDirectoryName(claude)!);
-        File.WriteAllText(claude, """
-            @echo off
-            if "%~1"=="auth" goto auth
-            echo {"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"FB_Conveyor.TcPOU"}}]}}
-            echo {"type":"stream_event","event":{"delta":{"type":"text_delta","text":"**UpdateSpeed** no longer jumps: it sets `_targetSpeed`, and `Ramp` moves `_speed` toward it every cycle.\n\n- The ramp stops at the target.\n- A stop still sets the speed at once."}}}
-            echo {"type":"result","is_error":false,"result":"done"}
-            ping -n 60 127.0.0.1 >nul
-            exit /b 0
-            :auth
-            echo {"loggedIn": true}
-            """);
-        Environment.SetEnvironmentVariable(ClaudeCli.ExecutableVariable, claude);
+        WriteFakeClaude(
+            """{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"FB_Conveyor.TcPOU"}}]}}""",
+            """{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"**UpdateSpeed** no longer jumps: it sets `_targetSpeed`, and `Ramp` moves `_speed` toward it every cycle.\n\n- The ramp stops at the target.\n- A stop still sets the speed at once."}}}""");
         var window = new MainWindow(new CompareRequest(_root), null);
         window.Show();
         await window.LoadAsync();
@@ -601,9 +590,7 @@ public class MainWindowTests
               "chapters": [ { "title": "Ramp", "steps": [
                 { "id": "s01", "title": "Ramp the speed", "explain": "Ramps.", "select": [ { "file": "FB_Conveyor.TcPOU" } ] } ] } ] }
             """);
-        WriteFakeClaude("""
-            echo {"type":"stream_event","event":{"delta":{"type":"text_delta","text":"It ramps."}}}
-            """);
+        WriteFakeClaude("""{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"It ramps."}}}""");
         var window = new MainWindow(new CompareRequest(_root), null);
         window.Show();
         await window.LoadAsync();
@@ -734,27 +721,57 @@ public class MainWindowTests
     }
 
     // A stand-in for the Claude CLI that logs its arguments up to the system prompt, one per line after a line
-    // "-p" for each start, and answers each message with the lines given.
-    private void WriteFakeClaude(string answer)
+    // "-p" for each start, and answers each message with the JSON lines given.
+    private void WriteFakeClaude(params string[] answer)
     {
-        var claude = Path.Combine(_root + "-claude", "claude.cmd");
-        Directory.CreateDirectory(Path.GetDirectoryName(claude)!);
-        File.WriteAllText(claude, $$"""
-            @echo off
-            if "%~1"=="auth" goto auth
-            :argument
-            if "%~1"=="--append-system-prompt" goto answer
-            echo %~1>>"%~dp0arguments.txt"
-            shift /1
-            goto argument
-            :answer
-            {{answer}}
-            echo {"type":"result","is_error":false,"result":"done"}
-            ping -n 60 127.0.0.1 >nul
-            exit /b 0
-            :auth
-            echo {"loggedIn": true}
-            """);
+        var folder = _root + "-claude";
+        Directory.CreateDirectory(folder);
+        string claude;
+        string[] script;
+        if (OperatingSystem.IsWindows())
+        {
+            claude = Path.Combine(folder, "claude.cmd");
+            script =
+            [
+                "@echo off",
+                "if \"%~1\"==\"auth\" goto auth",
+                ":argument",
+                "if \"%~1\"==\"--append-system-prompt\" goto answer",
+                "echo %~1>>\"%~dp0arguments.txt\"",
+                "shift /1",
+                "goto argument",
+                ":answer",
+                .. answer.Select(line => $"echo {line}"),
+                "echo {\"type\":\"result\",\"is_error\":false,\"result\":\"done\"}",
+                "ping -n 60 127.0.0.1 >nul",
+                "exit /b 0",
+                ":auth",
+                "echo {\"loggedIn\": true}",
+            ];
+        }
+        else
+        {
+            claude = Path.Combine(folder, "claude");
+            script =
+            [
+                "#!/bin/sh",
+                "if [ \"$1\" = auth ]; then echo '{\"loggedIn\": true}'; exit 0; fi",
+                "while [ $# -gt 0 ] && [ \"$1\" != --append-system-prompt ]; do",
+                "    printf '%s\\n' \"$1\" >> \"$(dirname \"$0\")/arguments.txt\"",
+                "    shift",
+                "done",
+                .. answer.Select(line => $"printf '%s\\n' '{line}'"),
+                "echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"done\"}'",
+                "sleep 60",
+            ];
+        }
+
+        File.WriteAllLines(claude, script);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(claude, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
         Environment.SetEnvironmentVariable(ClaudeCli.ExecutableVariable, claude);
     }
 
