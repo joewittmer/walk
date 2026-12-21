@@ -40,9 +40,11 @@ public class MainWindowTests
         Environment.SetEnvironmentVariable(AppSettings.PathVariable, _root + "-settings.json");
         Environment.SetEnvironmentVariable(RepositoryData.FolderVariable, _root + "-data");
         Git("init", "--quiet", "--initial-branch=main");
+        Git("config", "user.name", "test");
+        Git("config", "user.email", "test@example.invalid");
         WriteFile(ConveyorPath, ReadFixture("FB_Conveyor.before.TcPOU"));
         Git("add", ".");
-        Git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "before");
+        Git("commit", "--quiet", "-m", "before");
         WriteFile(ConveyorPath, ReadFixture("FB_Conveyor.after.TcPOU"));
     }
 
@@ -98,7 +100,7 @@ public class MainWindowTests
         // Arrange
         Git("checkout", "--quiet", "-b", "feature/jw/review");
         Git("add", ".");
-        Git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "add ramp");
+        Git("commit", "--quiet", "-m", "add ramp");
         WriteFile(ConveyorPath, ReadFixture("FB_Conveyor.after.TcPOU").Replace("_speed + 0.05", "_speed + 0.1"));
         var window = new MainWindow(new CompareRequest(_root), null);
         window.Show();

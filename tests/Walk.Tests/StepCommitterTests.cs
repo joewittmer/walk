@@ -22,6 +22,8 @@ public class StepCommitterTests
         _root = Path.Combine(Path.GetTempPath(), "walk-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_root);
         Git("init", "--quiet");
+        Git("config", "user.name", "test");
+        Git("config", "user.email", "test@example.invalid");
         WriteFile(ConveyorPath, Fixture.Read("FB_Conveyor.before.TcPOU"));
         WriteFile(StatusPath, Fixture.Read("ST_ConveyorStatus.after.TcDUT"));
         Git("add", ".");
@@ -239,10 +241,6 @@ public class StepCommitterTests
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        startInfo.ArgumentList.Add("-c");
-        startInfo.ArgumentList.Add("user.name=test");
-        startInfo.ArgumentList.Add("-c");
-        startInfo.ArgumentList.Add("user.email=test@example.invalid");
         foreach (var argument in arguments)
         {
             startInfo.ArgumentList.Add(argument);

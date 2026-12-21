@@ -19,10 +19,12 @@ public class ChangeReaderTests
         _root = Path.Combine(Path.GetTempPath(), "walk-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_root);
         Git("init", "--quiet", "--initial-branch=main");
+        Git("config", "user.name", "test");
+        Git("config", "user.email", "test@example.invalid");
         WriteFile(ConveyorPath, Fixture.Read("FB_Conveyor.before.TcPOU"));
         WriteFile(StatusPath, Fixture.Read("ST_ConveyorStatus.after.TcDUT"));
         Git("add", ".");
-        Git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "before");
+        Git("commit", "--quiet", "-m", "before");
     }
 
     [TearDown]
@@ -113,7 +115,7 @@ public class ChangeReaderTests
     private void Commit(string message)
     {
         Git("add", ".");
-        Git("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", message);
+        Git("commit", "--quiet", "-m", message);
     }
 
     private async Task<ChangeReader> CreateReaderAsync()
