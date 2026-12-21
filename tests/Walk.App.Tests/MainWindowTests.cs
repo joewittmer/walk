@@ -609,7 +609,8 @@ public class MainWindowTests
         // Assert
         var (first, second) = (StartedArguments()[0], StartedArguments()[1]);
         Assert.That((ValueAfter(first, "--resume"), first.Contains("--fork-session")), Is.EqualTo((walkSession, true)));
-        Assert.That(copied, Is.EqualTo(ChatPane.ResumeCommand(_root, chatSession)));
+        var root = (await GitRepository.OpenAsync(_root, CancellationToken.None)).Root;
+        Assert.That(copied, Is.EqualTo(ChatPane.ResumeCommand(root, chatSession)));
         Assert.That((ValueAfter(second, "--resume"), second.Contains("--fork-session")), Is.EqualTo((chatSession, true)));
         Assert.That(ValueAfter(second, "--session-id"), Is.Not.EqualTo(chatSession));
         window.Close();
