@@ -2,6 +2,10 @@
 
 ## Test Versions
 
+### 1.0.0.1
+
+- The /walk skill writes step titles that start with a verb, such as "Stop the master at zero", since each one becomes the step's commit message.
+
 ## Released Versions
 
 ### 1.0.0.0

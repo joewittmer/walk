@@ -75,9 +75,9 @@ walkthrough already there.
 
 - `session` is this conversation's id, exactly as given above. walk's chat starts from a copy of this conversation,
   so it already knows why the changes were made.
-- A step's `title` is a plain phrase with no colon, such as "The master stops at zero, then the stands press",
-  not "Close: the master stops at zero, ...". walk suggests it as the step's commit message, and the chapter already
-  names the topic.
+- A step's `title` starts with the verb for what the step does, such as "Stop the master at zero, then press the
+  stands", not "The master stops at zero, ..." or "Close: the master stops at zero, ...". walk suggests it as the
+  step's commit message, so it is a plain phrase with no colon; the chapter already names the topic.
 - `file` is the path from the repository root; its end is enough when it is unique.
 - `old` lists removed line ranges at the base, and `new` lists added line ranges in the working file. walk shows the
   methods and other objects those lines fall in. Leave both out to show the whole file.
