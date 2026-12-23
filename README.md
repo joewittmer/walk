@@ -20,7 +20,7 @@ own. It works with any git repository, in most any language.
 ## Quickstart
 
 1. Open walk once. Its setup installs Claude Code if needed, signs you in, and installs `/walk`.
-2. In a repository with work in progress, start Claude Code and type `/walk`. The walkthrough opens in walk.
+2. In a repository with work in progress, start Claude Code and type `/walk`. walk opens on the changes right away, and the steps appear once Claude has written them.
 3. Read each step, ask about anything unclear, approve its changes and commit.
 
 More in [Advanced use](docs/usage.md) and [Settings and data](docs/settings.md).

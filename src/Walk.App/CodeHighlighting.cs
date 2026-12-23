@@ -123,15 +123,22 @@ public static class CodeHighlighting
         return colors;
     }
 
-    private static Func<IReadOnlyList<string>, IReadOnlyList<IReadOnlyList<CodeColor>>>? ColorerOf(FileChange file)
+    /// <summary>The colors of each line of a part's text, or null where its language is not known.</summary>
+    public static IReadOnlyList<IReadOnlyList<CodeColor>>? ColorsOf(string path, bool isWholeFile, string text) =>
+        ColorerOf(path, isWholeFile)?.Invoke(text.Split('\n'));
+
+    private static Func<IReadOnlyList<string>, IReadOnlyList<IReadOnlyList<CodeColor>>>? ColorerOf(FileChange file) =>
+        ColorerOf(file.Path, file.Units is [{ Name: WholeFileSplitter.UnitName }]);
+
+    private static Func<IReadOnlyList<string>, IReadOnlyList<IReadOnlyList<CodeColor>>>? ColorerOf(string path, bool isWholeFile)
     {
-        if (TwinCat.CanSplit(file.Path))
+        if (TwinCat.CanSplit(path))
         {
             // A TwinCAT file that could not be split is shown as its XML.
-            return file.Units is [{ Name: WholeFileSplitter.UnitName }] ? ColorerOf(GrammarOf(".xml")) : ColorStructuredText;
+            return isWholeFile ? ColorerOf(GrammarOf(".xml")) : ColorStructuredText;
         }
 
-        return ColorerOf(GrammarOf(Path.GetExtension(file.Path)));
+        return ColorerOf(GrammarOf(Path.GetExtension(path)));
     }
 
     private static Func<IReadOnlyList<string>, IReadOnlyList<IReadOnlyList<CodeColor>>>? ColorerOf(IGrammar? grammar) =>

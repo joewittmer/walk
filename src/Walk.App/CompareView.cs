@@ -26,6 +26,16 @@ public enum Approval
     Committed,
 }
 
+/// <summary>A line of a working file the reviewer asked to edit, with the column the caret was in.</summary>
+public sealed class EditRequestEventArgs(string path, int line, int column) : EventArgs
+{
+    public string Path { get; } = path;
+
+    public int Line { get; } = line;
+
+    public int Column { get; } = column;
+}
+
 public sealed class ChangeBlockEventArgs(ChangeBlock block) : EventArgs
 {
     public ChangeBlock Block { get; } = block;
@@ -47,6 +57,10 @@ public sealed class CompareView : Grid
     private readonly TextBlock _position = new() { Foreground = DiffColors.Muted, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _previous = ArrowButton("M3,10 L8,5 L13,10", "Previous change");
     private readonly Button _next = ArrowButton("M3,6 L8,11 L13,6", "Next change");
+    internal const string PencilGlyph = "M10.5,2.5 L13.5,5.5 L6,13 H3 V10 Z M8.5,4.5 L11.5,7.5";
+    private static readonly Geometry Pencil = Geometry.Parse(PencilGlyph);
+
+    private readonly Button _edit = ArrowButton(PencilGlyph, "Edit the part under the caret (F2)");
     private readonly ComboBox _diffLayout = new() { ItemsSource = new[] { "Side by side", "Unified" }, SelectedIndex = 0 };
     private readonly StackPanel _leading = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(0, 0, 12, 0) };
     private readonly StackPanel _buttons = new() { Orientation = Orientation.Horizontal, Spacing = 6, Margin = new Thickness(16, 0, 0, 0) };
@@ -86,13 +100,22 @@ public sealed class CompareView : Grid
         _new.TextArea.TextView.ScrollOffsetChanged += (_, _) => FollowScroll(_new, _old);
         _previous.Click += (_, _) => PreviousChange();
         _next.Click += (_, _) => NextChange();
+        _edit.Click += (_, _) => EditAtCaret();
+        AddHandler(KeyDownEvent, (_, e) =>
+        {
+            if (e is { Key: Key.F2, KeyModifiers: KeyModifiers.None })
+            {
+                e.Handled = true;
+                EditAtCaret();
+            }
+        });
         _diffLayout.SelectionChanged += (_, _) =>
         {
             ShowRows();
             ViewChanged?.Invoke(this, EventArgs.Empty);
         };
 
-        _buttons.Children.AddRange([_diffLayout, _position, _previous, _next]);
+        _buttons.Children.AddRange([_edit, _diffLayout, _position, _previous, _next]);
         var header = new DockPanel();
         DockPanel.SetDock(_buttons, Dock.Right);
         DockPanel.SetDock(_leading, Dock.Left);
@@ -208,6 +231,9 @@ public sealed class CompareView : Grid
     /// <summary>Raised when a change's arrow is clicked, to approve the change or take its approval back.</summary>
     public event EventHandler<ChangeBlockEventArgs>? ArrowClicked;
 
+    /// <summary>Raised when a line of the new side is double-clicked, to edit it in its file.</summary>
+    public event EventHandler<EditRequestEventArgs>? EditRequested;
+
     public IReadOnlyList<ChangeBlock> Blocks => _layout.Blocks;
 
     public Approval? ApprovalOfBlock(ChangeBlock block) => BlockLines(block) is ({ } path, var oldLines, var newLines)
@@ -249,6 +275,7 @@ public sealed class CompareView : Grid
         _new.Text = SideText(isOldSide: false);
         ColorCode();
         FindFileLines();
+        _edit.IsEnabled = _fileLines.Any(fileLine => fileLine is not null);
 
         // The editors have to measure the new text before they can scroll within it.
         UpdateLayout();
@@ -399,6 +426,69 @@ public sealed class CompareView : Grid
 
     private (string Path, int Line)? FileLineOf(int lineIndex) => lineIndex < _fileLines.Count ? _fileLines[lineIndex] : null;
 
+    /// <summary>Puts the caret on a line of a working file, where the diff shows that line.</summary>
+    public void GoTo(string path, int line)
+    {
+        var index = _fileLines.IndexOf((path, line));
+        if (index >= 0)
+        {
+            _new.TextArea.Caret.Line = index + 1;
+            _new.ScrollToLine(index + 1);
+        }
+    }
+
+    /// <summary>
+    /// Asks to edit the line under the caret, or when the caret isn't on a line of a working file, the first one in
+    /// view.
+    /// </summary>
+    public void EditAtCaret()
+    {
+        var caret = _new.TextArea.Caret;
+        var firstInView = _new.TextArea.TextView.GetDocumentLineByVisualTop(_new.VerticalOffset)?.LineNumber ?? 1;
+        var line = FileLineOf(caret.Line - 1) is not null
+            ? caret.Line - 1
+            : Enumerable.Range(firstInView - 1, Math.Max(0, _fileLines.Count - firstInView + 1)).FirstOrDefault(index => FileLineOf(index) is not null, -1);
+        RequestEdit(line, line == caret.Line - 1 ? caret.Column : 1);
+    }
+
+    /// <summary>Asks to edit the part whose title bar is on a line of the new side, from its first line.</summary>
+    public void EditPartTitledAt(int lineIndex)
+    {
+        if (FirstEditableLineOfPart(lineIndex) is { } line)
+        {
+            RequestEdit(line, 1);
+        }
+    }
+
+    // The first line of a working file in the part a title bar heads; a deleted part has none.
+    private int? FirstEditableLineOfPart(int titleLine)
+    {
+        var sideRows = _layout.Rows(isOldSide: false);
+        if (titleLine < 0 || titleLine >= sideRows.Count || _rows[sideRows[titleLine]] is not { Kind: CompareRowKind.Header, Level: HeaderLevel.Part })
+        {
+            return null;
+        }
+
+        for (var line = titleLine + 1; line < sideRows.Count && _rows[sideRows[line]].Kind is not (CompareRowKind.Spacer or CompareRowKind.Header); line++)
+        {
+            if (FileLineOf(line) is not null)
+            {
+                return line;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Asks to edit the working-file line shown on a line of the new side, if it shows one.</summary>
+    public void RequestEdit(int lineIndex, int column)
+    {
+        if (lineIndex >= 0 && FileLineOf(lineIndex) is var (path, line))
+        {
+            EditRequested?.Invoke(this, new EditRequestEventArgs(path, line, column));
+        }
+    }
+
     private void ReturnTo(((string Path, int Line)? FileLine, int Column, double Offset) place)
     {
         var line = place.FileLine is null ? -1 : Enumerable.Range(0, _fileLines.Count).FirstOrDefault(index => FileLineOf(index) == place.FileLine, -1);
@@ -428,17 +518,19 @@ public sealed class CompareView : Grid
     {
         if (!_changedWords.TryGetValue(row, out var words))
         {
-            var (oldText, newText) = (_rows[row].OldText, _rows[row].NewText);
-            words = TextDiff.ChangedWords(oldText, newText, IgnoreWhitespace);
-            if (SharedText(oldText, words.Old) < MinimumSharedText || SharedText(newText, words.New) < MinimumSharedText)
-            {
-                words = ([], []);
-            }
-
+            words = WordsWorthMarking(_rows[row].OldText, _rows[row].NewText, IgnoreWhitespace);
             _changedWords[row] = words;
         }
 
         return isOldSide ? words.Old : words.New;
+    }
+
+    /// <summary>The words that changed between two versions of a line, or none when so little is shared that the line was rewritten.</summary>
+    internal static (IReadOnlyList<TextRange> Old, IReadOnlyList<TextRange> New) WordsWorthMarking(string oldText, string newText, bool ignoreWhitespace = false)
+    {
+        var words = TextDiff.ChangedWords(oldText, newText, ignoreWhitespace);
+        var isRewritten = SharedText(oldText, words.Old) < MinimumSharedText || SharedText(newText, words.New) < MinimumSharedText;
+        return isRewritten ? ([], []) : words;
     }
 
     private static double SharedText(string line, IReadOnlyList<TextRange> changedWords)
@@ -569,8 +661,42 @@ public sealed class CompareView : Grid
             (_, e) => ExpandFoldUnderPointer(editor, isOldSide, e),
             RoutingStrategies.Bubble,
             handledEventsToo: true);
+        if (!isOldSide)
+        {
+            editor.TextArea.TextView.AddHandler(
+                PointerPressedEvent,
+                (_, e) =>
+                {
+                    if (e.GetCurrentPoint(editor).Properties.IsLeftButtonPressed && PartTitleUnder(editor, e) is { } titleLine)
+                    {
+                        e.Handled = true;
+                        EditPartTitledAt(titleLine);
+                    }
+                },
+                RoutingStrategies.Tunnel);
+            editor.TextArea.TextView.PointerMoved += (_, e) =>
+                editor.TextArea.TextView.Cursor = PartTitleUnder(editor, e) is null ? null : new Cursor(StandardCursorType.Hand);
+            editor.TextArea.AddHandler(
+                DoubleTappedEvent,
+                (_, e) =>
+                {
+                    if (editor.GetPositionFromPoint(e.GetPosition(editor)) is { } position)
+                    {
+                        RequestEdit(position.Line - 1, position.Column);
+                    }
+                },
+                RoutingStrategies.Bubble,
+                handledEventsToo: true);
+        }
+
         return editor;
     }
+
+    // The line of an editable part's title bar under the pointer, which opens the part when clicked.
+    private int? PartTitleUnder(TextEditor editor, PointerEventArgs e) =>
+        editor.GetPositionFromPoint(e.GetPosition(editor)) is { } position && FirstEditableLineOfPart(position.Line - 1) is not null
+            ? position.Line - 1
+            : null;
 
     /// <summary>Where a run of lines of one editor sits, measured in another control.</summary>
     private static (double Top, double Bottom) Span(TextEditor editor, int start, int count, Visual relativeTo)
@@ -655,6 +781,11 @@ public sealed class CompareView : Grid
                 if (view._rows[row].Kind == CompareRowKind.Header)
                 {
                     DrawTitle(textView, drawingContext, line, view._rows[row].Level, top);
+                    if (!isOldSide && view.FirstEditableLineOfPart(index) is not null)
+                    {
+                        DrawPencil(textView, drawingContext, line, top);
+                    }
+
                     continue;
                 }
 
@@ -717,6 +848,17 @@ public sealed class CompareView : Grid
             }
         }
 
+        // A part that can be edited shows a pencil at the right of its title bar.
+        private static void DrawPencil(TextView textView, DrawingContext drawingContext, VisualLine line, double top)
+        {
+            var size = Math.Min(16, line.Height);
+            var origin = new Point(textView.Bounds.Width - size - 8, top + (line.Height - size) / 2);
+            using (drawingContext.PushTransform(Matrix.CreateScale(size / 16, size / 16) * Matrix.CreateTranslation(origin.X, origin.Y)))
+            {
+                drawingContext.DrawGeometry(null, new Pen(DiffColors.PartTitle, 1.4), Pencil);
+            }
+        }
+
         // Each part is framed as a window, as XAE shows a declaration and an implementation.
         private void DrawPartWindows(TextView textView, DrawingContext drawingContext)
         {
@@ -765,25 +907,6 @@ public sealed class CompareView : Grid
     }
 
     /// <summary>Colors the code rows only, so headers, notices and folds keep their plain text.</summary>
-    private sealed class CodeColorizer(Dictionary<int, IReadOnlyList<CodeColor>> colors) : DocumentColorizingTransformer
-    {
-        protected override void ColorizeLine(DocumentLine line)
-        {
-            if (!colors.TryGetValue(line.LineNumber - 1, out var lineColors))
-            {
-                return;
-            }
-
-            foreach (var color in lineColors.Where(color => color.Start < line.Length))
-            {
-                ChangeLinePart(
-                    line.Offset + color.Start,
-                    line.Offset + Math.Min(color.Start + color.Length, line.Length),
-                    element => element.TextRunProperties.SetForegroundBrush(color.Brush));
-            }
-        }
-    }
-
     /// <summary>Folded rows are muted, and titles bold, so the code stands apart from what labels it.</summary>
     private sealed class RowTextColorizer(CompareView view, bool isOldSide) : DocumentColorizingTransformer
     {

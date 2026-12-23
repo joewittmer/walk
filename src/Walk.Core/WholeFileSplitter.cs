@@ -12,7 +12,7 @@ public sealed class WholeFileSplitter : IFileSplitter
     {
         var part = content.Contains('\0')
             ? new UnitPart("content", content, "binary file changed")
-            : new UnitPart("content", content);
+            : new UnitPart("content", content, Source: Range.All);
 
         return [new ReviewUnit("File", UnitName, null, [part], new Dictionary<string, string>(), LineSpan.WholeFile)];
     }

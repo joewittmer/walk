@@ -26,6 +26,9 @@ public sealed class MainWindow : Window
         + "M5.6,13 A1.6,1.6 0 1 1 2.4,13 A1.6,1.6 0 1 1 5.6,13 "
         + "M13.6,5 A1.6,1.6 0 1 1 10.4,5 A1.6,1.6 0 1 1 13.6,5");
 
+    private const string SaveAnswer = "Save";
+    private const string DiscardAnswer = "Don't Save";
+
     private static readonly Geometry ApprovedMark = Geometry.Parse("M2,7.5 L5.5,11 L12,3.5");
     private static readonly Geometry PartlyApprovedMark = Geometry.Parse("M3,7 L11,7");
 
@@ -37,6 +40,7 @@ public sealed class MainWindow : Window
     private readonly TabControl _tabs = new();
     private readonly AppSettings _settings = AppSettings.Load(AppSettings.DefaultPath);
     private readonly CompareView _compare = new();
+    private readonly PartEditor _partEditor = new() { IsVisible = false };
     private readonly ScrollViewer _explanation = new() { Padding = new Thickness(16, 12, 10, 12) };
     private readonly TextBlock _explanationTitle = new() { FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
     private readonly Button _collapseExplanation = CompareView.ArrowButton("M3,10 L8,5 L13,10", "Fold the explanation away to give the chat more room");
@@ -74,6 +78,10 @@ public sealed class MainWindow : Window
     private CancellationTokenSource? _loading;
     private FileSystemWatcher? _watcher;
     private CompareRequest _request;
+    private string _editedPath = "";
+
+    // A reload rebuilds the lists of changes and steps, passing through selections the reviewer didn't make.
+    private bool _isRebuildingLists;
     private Task _latestLoad = Task.CompletedTask;
 
     public MainWindow(CompareRequest request, string? launchError)
@@ -123,6 +131,20 @@ public sealed class MainWindow : Window
         _chat.Location = () => DescribeShown(withDiff: false);
         _chat.SetupRequested += async (_, _) => await OpenSetupAsync(new WalkSkill(WalkSkill.DefaultFolder));
         _compare.AddBeforeTitle(_approveShown);
+        _compare.EditRequested += (_, e) => OpenEditor(e.Path, e.Line, e.Column);
+        _partEditor.SaveRequested += async (_, _) => await SaveEditAsync();
+        _partEditor.CloseRequested += async (_, _) => await CloseEditorAsync();
+        Closing += async (_, e) =>
+        {
+            if (_partEditor.HasUnsavedChanges)
+            {
+                e.Cancel = true;
+                if (await CloseEditorAsync())
+                {
+                    Close();
+                }
+            }
+        };
         _approveShown.Click += (_, _) => ToggleApproval(ShownPieces());
         _message.TextChanged += (_, _) => RefreshApprovals();
         _commit.Click += async (_, _) => await CommitAsync();
@@ -166,6 +188,8 @@ public sealed class MainWindow : Window
     public Button CollapseExplanation => _collapseExplanation;
 
     public CompareView Compare => _compare;
+
+    public PartEditor PartEditor => _partEditor;
 
     public TextBlock Branch => _branch;
 
@@ -267,7 +291,7 @@ public sealed class MainWindow : Window
         Grid.SetColumn(_guide, 4);
         ShowExplanationFolded();
 
-        var compareWindow = Card(_compare, new Thickness(0));
+        var compareWindow = Card(new Panel { Children = { _compare, _partEditor } }, new Thickness(0));
 
         var body = new Grid { ColumnDefinitions = new ColumnDefinitions("320,6,*,6,420") };
         var splitter = new GridSplitter { ResizeDirection = GridResizeDirection.Columns };
@@ -371,6 +395,7 @@ public sealed class MainWindow : Window
         _compare.DiffLayout = _settings.Layout;
         _compare.ContextLines = _settings.ContextLines;
         _compare.IgnoreWhitespace = _settings.IgnoreWhitespace;
+        _partEditor.ApplyCodeTheme(_settings.CodeFontSize);
     }
 
     private async Task PickFolderAsync()
@@ -455,7 +480,7 @@ public sealed class MainWindow : Window
                 _tabs.SelectedIndex = 0;
             }
 
-            ReadWalkthrough(request.WalkthroughPath);
+            ReadWalkthrough(request.WalkthroughPath, root);
             _chat.Origin = _walkthrough?.Session;
             _progress = request.WalkthroughPath is null
                 ? null
@@ -476,10 +501,17 @@ public sealed class MainWindow : Window
         }
     }
 
-    // An agent may rewrite the walkthrough while it is open, so it is read with every load and watched like the folder.
-    private void ReadWalkthrough(string? path)
+    /// <summary>
+    /// Reads the walkthrough, if there is one yet. An agent may write or rewrite it while walk is open, so it is read
+    /// with every load and watched like the folder: the one named, or else the one /walk writes for the repository,
+    /// which walk opens as soon as it is saved.
+    /// </summary>
+    private void ReadWalkthrough(string? path, string root)
     {
-        if (path is null)
+        var watchedPath = path ?? RepositoryData.WalkthroughFor(root);
+        WatchWalkthrough(watchedPath);
+        var isBeingWritten = path is null || (path == RepositoryData.WalkthroughFor(root) && !File.Exists(path));
+        if (isBeingWritten)
         {
             _walkthrough = null;
             return;
@@ -487,25 +519,34 @@ public sealed class MainWindow : Window
 
         try
         {
-            _walkthrough = Walkthrough.Load(path);
+            _walkthrough = Walkthrough.Load(path!);
         }
         catch (Exception exception) when (exception is IOException or InvalidDataException or System.Text.Json.JsonException)
         {
             _walkthrough = null;
             SetStatus($"The walkthrough {path} could not be read: {exception.Message}", isError: true);
         }
+    }
 
-        if (_walkthroughWatcher?.Path != Path.GetDirectoryName(path))
+    private void WatchWalkthrough(string walkthroughPath)
+    {
+        var folder = Path.GetDirectoryName(walkthroughPath)!;
+        if (_walkthroughWatcher?.Path == folder && _walkthroughWatcher.Filter == Path.GetFileName(walkthroughPath))
         {
-            _walkthroughWatcher?.Dispose();
-            _walkthroughWatcher = new FileSystemWatcher(Path.GetDirectoryName(path)!, Path.GetFileName(path))
-            {
-                NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName,
-                EnableRaisingEvents = true,
-            };
-            _walkthroughWatcher.Changed += (_, _) => Dispatcher.UIThread.Post(RestartReloadTimer);
-            _walkthroughWatcher.Created += (_, _) => Dispatcher.UIThread.Post(RestartReloadTimer);
+            return;
         }
+
+        Directory.CreateDirectory(folder);
+        _walkthroughWatcher?.Dispose();
+        _walkthroughWatcher = new FileSystemWatcher(folder, Path.GetFileName(walkthroughPath))
+        {
+            NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName,
+            EnableRaisingEvents = true,
+        };
+        _walkthroughWatcher.Changed += (_, _) => Dispatcher.UIThread.Post(RestartReloadTimer);
+        _walkthroughWatcher.Created += (_, _) => Dispatcher.UIThread.Post(RestartReloadTimer);
+        _walkthroughWatcher.Deleted += (_, _) => Dispatcher.UIThread.Post(RestartReloadTimer);
+        _walkthroughWatcher.Renamed += (_, _) => Dispatcher.UIThread.Post(RestartReloadTimer);
     }
 
     /// <summary>The uncommitted changes, and on a branch with commits of its own, its changes since its base as well.</summary>
@@ -525,6 +566,19 @@ public sealed class MainWindow : Window
     private static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
 
     private void ShowChanges(IReadOnlyList<FileChange> files)
+    {
+        _isRebuildingLists = true;
+        try
+        {
+            RebuildLists(files);
+        }
+        finally
+        {
+            _isRebuildingLists = false;
+        }
+    }
+
+    private void RebuildLists(IReadOnlyList<FileChange> files)
     {
         var selected = (_tree.SelectedItem as TreeViewItem)?.Tag as TreeSelection;
         var selectedIndex = _tree.Items.OfType<TreeViewItem>().ToList()
@@ -595,7 +649,7 @@ public sealed class MainWindow : Window
         _stepMarks.Clear();
         if (_walkthrough is null)
         {
-            _steps.Items.Add(new TreeViewItem { Header = new TextBlock { Text = "No walkthrough open (File > Open Walkthrough…).", Foreground = DiffColors.Muted, TextWrapping = TextWrapping.Wrap } });
+            _steps.Items.Add(new TreeViewItem { Header = new TextBlock { Text = "No walkthrough yet. /walk in Claude Code writes one, and it shows here once saved. File > Open Walkthrough… opens another.", Foreground = DiffColors.Muted, TextWrapping = TextWrapping.Wrap } });
             return;
         }
 
@@ -929,6 +983,105 @@ public sealed class MainWindow : Window
         }
 
         RefreshApprovals();
+        var editsAnotherFile = !_isRebuildingLists && _partEditor.Part is not null && !_shown.Any(file => file.Path == _editedPath);
+        if (editsAnotherFile && _partEditor.HasUnsavedChanges)
+        {
+            SetStatus($"Save or close your edit of {_partEditor.Title} to see the diff");
+        }
+        else if (editsAnotherFile)
+        {
+            HideEditor();
+        }
+    }
+
+    /// <summary>Opens the part on a line of a working file in place of the diff, if it can be edited.</summary>
+    private void OpenEditor(string path, int line, int column)
+    {
+        var splitter = ChangeReader.SplitterFor(TwinCatSplitters.All, path);
+        EditedPart? part;
+        try
+        {
+            part = PartEdit.At(Path.Combine(_request.RepositoryPath, path), splitter, line);
+        }
+        catch (IOException exception)
+        {
+            SetStatus(exception.Message, isError: true);
+            return;
+        }
+
+        if (part is null)
+        {
+            SetStatus("walk can't edit this line", isError: true);
+            return;
+        }
+
+        var title = part.UnitName == WholeFileSplitter.UnitName
+            ? Path.GetFileName(path)
+            : $"{part.UnitKind} {part.UnitName} · {CompareRows.PartLabel(part.UnitKind, part.PartName)}";
+        _editedPath = path;
+        var baseText = BaseTextOf(path, part);
+        _partEditor.ShowsBase = _compare.DiffLayout == DiffLayout.SideBySide && baseText.Length > 0;
+        _partEditor.Open(part, splitter, title, baseText, line, column);
+        (_compare.IsVisible, _partEditor.IsVisible) = (false, true);
+    }
+
+    // The part as it was before the change under review, or as it is now when the part didn't change.
+    private string BaseTextOf(string path, EditedPart part) => _files
+        .Where(file => file.Path == path)
+        .SelectMany(file => file.Units)
+        .Where(unit => unit.Kind == part.UnitKind && unit.Name == part.UnitName)
+        .SelectMany(unit => unit.Parts)
+        .FirstOrDefault(change => change.Name == part.PartName)?.OldText ?? part.Text;
+
+    private async Task SaveEditAsync()
+    {
+        PartSaveResult result;
+        try
+        {
+            result = _partEditor.Save();
+        }
+        catch (IOException exception)
+        {
+            SetStatus(exception.Message, isError: true);
+            return;
+        }
+
+        if (result == PartSaveResult.Saved)
+        {
+            await ShowAgainAsync();
+        }
+    }
+
+    /// <summary>Goes back to the diff, asking first about unsaved changes.</summary>
+    /// <returns>Whether the editor closed; it stays open when the reviewer cancels or the save fails.</returns>
+    private async Task<bool> CloseEditorAsync()
+    {
+        if (_partEditor.HasUnsavedChanges)
+        {
+            var answer = await ChoiceDialog.AskAsync(this, $"Save your changes to {_partEditor.Title}?", SaveAnswer, DiscardAnswer, "Cancel");
+            if (answer == SaveAnswer)
+            {
+                await SaveEditAsync();
+            }
+
+            var keepsEdits = answer != DiscardAnswer && _partEditor.HasUnsavedChanges;
+            if (keepsEdits)
+            {
+                return false;
+            }
+        }
+
+        HideEditor();
+        return true;
+    }
+
+    private void HideEditor()
+    {
+        var line = _partEditor.FileLine;
+        _partEditor.Close();
+        (_partEditor.IsVisible, _compare.IsVisible) = (false, true);
+        _compare.GoTo(_editedPath, line);
+        _compare.NewEditor.TextArea.Focus();
     }
 
     private void ShowFile(FileChange file, UnitChange? unit)
@@ -1039,11 +1192,27 @@ public sealed class MainWindow : Window
         {
             case (Key.F7, KeyModifiers.Shift):
                 e.Handled = true;
-                _compare.PreviousChange();
+                if (_partEditor.IsVisible)
+                {
+                    _partEditor.PreviousChange();
+                }
+                else
+                {
+                    _compare.PreviousChange();
+                }
+
                 break;
             case (Key.F7, _):
                 e.Handled = true;
-                _compare.NextChange();
+                if (_partEditor.IsVisible)
+                {
+                    _partEditor.NextChange();
+                }
+                else
+                {
+                    _compare.NextChange();
+                }
+
                 break;
             case (Key.F5, _):
                 e.Handled = true;

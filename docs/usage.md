@@ -47,6 +47,29 @@ Committing stages only the approved changes and commits them; the files on disk 
 everything not approved. The suggested message is the step's title, or, for new changes in a step already
 committed, what they update. Edit it before committing if you like.
 
+## Edit code
+
+To edit code from the diff, click the pencil on a part's title bar, press **Edit** (the pencil in the diff's header)
+or F2 for the line under the caret, or double-click a line on the new side. The editor takes the diff's place, on
+the code that line belongs to: a whole ordinary file, or a TwinCAT method, property or action's Variables or Body as
+Structured Text. Graphical code and TwinCAT safety projects can't be edited here.
+
+Side by side, the part as the diff's old side has it stays on the left. Both sides mark how they differ as you type,
+in the diff's colors: changed lines blue with their changed words brighter, added lines green, and a red wedge in the
+margin where lines were removed. In the unified layout the editor shows alone, with the same marks.
+
+The toolbar:
+
+- **Save:** Ctrl+S. Only that code is written back into the file, in its own line endings and encoding, and the diff
+  refreshes. Undo and redo carry on through saves until the editor closes.
+- **Undo, Redo:** Ctrl+Z, and Ctrl+Y or Ctrl+Shift+Z.
+- **Previous, Next change:** Shift+F7 and F7 move between the marked lines.
+- **Revert:** replaces your text with the old side's, as one step you can undo. Nothing is written until you save.
+- **Done:** Esc goes back to the diff at the same line, asking first about unsaved changes.
+
+If the code changed on disk since you opened it, walk saves nothing. **Reload** takes the file as it is now, as a
+step you can undo. If XAE has the file open, let it reload the file after you save.
+
 ## The chat
 
 Each question goes with a note of the step or file on screen, so "this" means what you are looking at. The chat
@@ -65,7 +88,11 @@ On macOS, use Cmd where this says Ctrl.
 
 | Keys | Does |
 | --- | --- |
-| F7, Shift+F7 | Next and previous change |
+| F7, Shift+F7 | Next and previous change, in the diff or the editor |
+| F2 or double-click | Edit the line in its file |
+| Ctrl+S | Save the edit |
+| Ctrl+Z, Ctrl+Y or Ctrl+Shift+Z | Undo and redo while editing |
+| Esc | Close the editor |
 | Ctrl+Enter | Commit what is approved |
 | Ctrl+Shift+A | Approve all changes |
 | Ctrl+O | Open a repository |

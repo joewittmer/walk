@@ -5,11 +5,22 @@ description: Walks the reviewer through this branch's changes in walk, step by s
 
 # Walk through the branch
 
-Write a walkthrough of every change on this branch, then open it in walk. walk shows each step beside its diff,
+Open walk, then write a walkthrough of every change on this branch for it. walk shows each step beside its diff,
 lets the reviewer ask about it, and commits each approved step on its own. The goal is that the reviewer understands
 the change, so teach rather than summarize.
 
-## 1. Read the changes
+## 1. Open walk
+
+Open walk first, so the reviewer can look at the changes while you write. Delete the walkthrough from the last
+`/walk`, `~/.walk/<repository folder name>/walkthrough.json`, if there is one, so walk doesn't show its old steps.
+Then start walk on this repository, without waiting for it to close or checking that it started:
+
+{{open walk}}
+
+If walk is already open on this repository, don't start another: it shows the new walkthrough by itself once it is
+saved.
+
+## 2. Read the changes
 
 - Find the base, as walk does: the first of `origin/develop`, `develop`, `origin/main`, `main`, `origin/master` and
   `master` for which `git merge-base HEAD <branch>` succeeds. That commit is the base. When `git log --oneline
@@ -23,7 +34,7 @@ the change, so teach rather than summarize.
 - Read enough of the surrounding code to explain why each change is there, and note where each change sits: the
   method, and in a state machine the `CASE` state and step.
 
-## 2. Plan the steps
+## 3. Plan the steps
 
 - One step teaches one idea: a contract and its users, a new state, a helper and its callers.
 - Group by idea, not by place. Follow each new or changed name (a state, variable, method, type or setting)
@@ -40,12 +51,12 @@ the change, so teach rather than summarize.
   own; keep an uncommitted hunk in one step.
 - Group the steps into a few chapters by topic, not by test or build number.
 
-## 3. Write the walkthrough
+## 4. Write the walkthrough
 
-Save it outside the repository, in walk's folder for it, so nothing is added to the clone:
-`~/.walk/<repository folder name>/walkthrough.json`, for example
-`C:\Users\<you>\.walk\my_project\walkthrough.json`. Create the folder if it is missing, and replace any
-walkthrough already there.
+Write it to a temporary file, and save it in walk's folder for this repository only after the check below, so walk
+shows it once and finished: `~/.walk/<repository folder name>/walkthrough.json`, for example
+`C:\Users\<you>\.walk\my_project\walkthrough.json`. That is outside the repository, so nothing is added to the
+clone. Create the folder if it is missing.
 
 ```json
 {
@@ -93,9 +104,9 @@ walkthrough already there.
   line itself is the point.
 - `check` lists the few things that could be wrong and that the reviewer can confirm in the code this step shows.
 
-## 4. Check it
+## 5. Check it
 
-Before opening the walkthrough, check every step against the code:
+Before saving the walkthrough where walk reads it, check every step against the code:
 
 - Read each step as walk shows it: every method or object its ranges fall in. The method and state that
   `explain` names are where those lines are, and every claim in `explain` and `check` matches code on that screen.
@@ -103,15 +114,9 @@ Before opening the walkthrough, check every step against the code:
   describes code the step doesn't show, apart from the one-line pointers.
 - Every hunk from `git diff -U0 <base>`, and every untracked file, is in exactly one step.
 
-Fix what doesn't match before going on.
+Fix what doesn't match, then save it in walk's folder. walk shows it within a second.
 
-## 5. Open it
+## 6. Hand it over
 
-Start walk on this repository, without waiting for it to close. It opens the walkthrough in its folder by itself:
-
-{{open walk}}
-
-If walk already shows this walkthrough, saving the file is enough: it reloads on its own.
-
-Then tell the reviewer in one or two sentences how many steps there are and which one to start with. Don't stage or
+Tell the reviewer in one or two sentences how many steps there are and which one to start with. Don't stage or
 commit anything yourself; the reviewer approves and commits each step in walk.

@@ -133,7 +133,7 @@ public static class CompareRows
         {
             if (!isWholeFile)
             {
-                rows.AddRange(index > 0 ? [Spacer, Header(PartLabel(unit, part.Name), HeaderLevel.Part)] : [Header(PartLabel(unit, part.Name), HeaderLevel.Part)]);
+                rows.AddRange(index > 0 ? [Spacer, Header(PartLabel(unit.Kind, part.Name), HeaderLevel.Part)] : [Header(PartLabel(unit.Kind, part.Name), HeaderLevel.Part)]);
             }
 
             rows.AddRange(ForPart(part, ignoreWhitespace, path));
@@ -146,14 +146,14 @@ public static class CompareRows
     /// The name a part is shown under: an object with code has its Variables and its Body, while a type or a
     /// variable list has only its Declaration.
     /// </summary>
-    private static string PartLabel(UnitChange unit, string partName) => (HasCode(unit), partName) switch
+    public static string PartLabel(string unitKind, string partName) => (HasCode(unitKind), partName) switch
     {
         (true, TwinCatSplitter.Declaration) => "Variables",
         (true, TwinCatSplitter.Implementation) => "Body",
         _ => char.ToUpperInvariant(partName[0]) + partName[1..],
     };
 
-    private static bool HasCode(UnitChange unit) => unit.Kind is "POU" or "Method" or "Action" or "Transition" or "Get" or "Set";
+    private static bool HasCode(string unitKind) => unitKind is "POU" or "Method" or "Action" or "Transition" or "Get" or "Set";
 
     private static IEnumerable<CompareRow> ForPart(PartChange part, bool ignoreWhitespace, string? path)
     {

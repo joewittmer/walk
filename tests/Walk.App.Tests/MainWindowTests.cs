@@ -8,6 +8,8 @@ using Avalonia.Headless.NUnit;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.LogicalTree;
+using AvaloniaEdit;
+using AvaloniaEdit.Rendering;
 using TextMateSharp.Grammars;
 using Walk.App;
 using Walk.Core;
@@ -29,6 +31,8 @@ public class MainWindowTests
     private const string ConveyorPath = "PlcProgram/Conveyor/FB_Conveyor.TcPOU";
 
     private const string ClaudeConfigVariable = "CLAUDE_CONFIG_DIR";
+
+    private static readonly RawInputModifiers CommandKey = OperatingSystem.IsMacOS() ? RawInputModifiers.Meta : RawInputModifiers.Control;
 
     private string _root = "";
 
@@ -835,6 +839,228 @@ public class MainWindowTests
 
         using var frame = window.CaptureRenderedFrame();
         frame!.Save(Path.Combine(folder, fileName));
+    }
+
+    [AvaloniaTest]
+    public async Task Test_LoadAsync_WalkthroughSavedAfterWalkOpened_ShowsItsSteps()
+    {
+        // Arrange
+        var window = new MainWindow(new CompareRequest(_root), null);
+        window.Show();
+        await window.LoadAsync();
+        var walkthroughPath = RepositoryData.WalkthroughFor(_root);
+        bool ShowsSteps() => window.Steps.Items.Cast<TreeViewItem>().Any(chapter => chapter.Items.Cast<TreeViewItem>().Any(step => step.Tag is WalkthroughStep));
+        var showedSteps = ShowsSteps();
+
+        // Act
+        File.WriteAllText(walkthroughPath, """
+            {
+              "title": "Conveyor ramp",
+              "overview": "Why the conveyor ramps.",
+              "chapters": [
+                { "title": "Ramp", "steps": [
+                  { "id": "s01", "title": "Ramp the speed", "explain": "Ramps.", "select": [ { "file": "FB_Conveyor.TcPOU", "new": [[49, 50]] } ] }
+                ] }
+              ]
+            }
+            """);
+        for (var wait = 0; wait < 50 && !ShowsSteps(); wait++)
+        {
+            await Task.Delay(100);
+            Dispatcher.UIThread.RunJobs();
+        }
+
+        // Assert
+        Assert.That(showedSteps, Is.False);
+        Assert.That(ShowsSteps(), Is.True);
+        Assert.That(window.Tabs.SelectedIndex, Is.EqualTo(0));
+        window.Close();
+    }
+
+    [AvaloniaTest]
+    public async Task Test_EditRequested_LineOfAMethod_OpensItsBodyOnThatLine()
+    {
+        // Arrange
+        var window = await ShowConveyorAsync();
+
+        // Act
+        EditLine(window, "_speed + 0.05", 5);
+
+        // Assert
+        var editor = window.PartEditor;
+        Assert.That((editor.IsVisible, window.Compare.IsVisible), Is.EqualTo((true, false)));
+        Assert.That(editor.Title, Is.EqualTo("Method FB_Conveyor.Ramp · Body"));
+        var caretLine = editor.Editor.Document.GetLineByNumber(editor.Editor.TextArea.Caret.Line);
+        Assert.That(editor.Editor.Document.GetText(caretLine), Does.Contain("_speed + 0.05"));
+        Assert.That(editor.ChangedLines, Is.Not.Empty);
+        SavePreview(window, "walk-edit.png");
+        window.Close();
+    }
+
+    [AvaloniaTest]
+    public async Task Test_DoubleClick_LineOfTheNewSide_OpensTheEditor()
+    {
+        // Arrange
+        var window = await ShowConveyorAsync();
+        var view = window.Compare.NewEditor;
+        var document = view.Document;
+        var line = document.Lines.First(line => document.GetText(line).Contains("_speed + 0.05", StringComparison.Ordinal));
+        view.ScrollToLine(line.LineNumber);
+        Dispatcher.UIThread.RunJobs();
+        var textView = view.TextArea.TextView;
+        var inView = textView.GetVisualPosition(new TextViewPosition(line.LineNumber, 5), VisualYPosition.LineMiddle) - textView.ScrollOffset;
+        var point = textView.TranslatePoint(inView, window)!.Value;
+
+        // Act
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+        window.MouseDown(point, MouseButton.Left);
+        window.MouseUp(point, MouseButton.Left);
+        Dispatcher.UIThread.RunJobs();
+
+        // Assert
+        Assert.That(window.PartEditor.Title, Is.EqualTo("Method FB_Conveyor.Ramp · Body"));
+        window.Close();
+    }
+
+    [AvaloniaTest]
+    public async Task Test_PartEditor_ChangedMethodSideBySide_ShowsTheOldSideAndMarksTheChanges()
+    {
+        // Arrange
+        var window = await ShowConveyorAsync();
+
+        SavePreview(window, "walk-diff-pencils.png");
+
+        // Act
+        EditLine(window, "_targetSpeed := requestedSpeed", 1);
+
+        // Assert
+        var editor = window.PartEditor;
+        SavePreview(window, "walk-edit-side-by-side.png");
+        Assert.That((editor.ShowsBase, editor.Base.Text.Contains("_speed := requestedSpeed", StringComparison.Ordinal)), Is.EqualTo((true, true)));
+        Assert.That(editor.ChangedLines.Values, Is.EquivalentTo(new[] { RowKind.Changed, RowKind.Inserted }));
+        window.Close();
+    }
+
+    [AvaloniaTest]
+    public async Task Test_PartEditor_NextChangeThenRevert_StepsToTheChangeAndRestoresTheOldText()
+    {
+        // Arrange
+        var window = await ShowConveyorAsync();
+        EditLine(window, "_targetSpeed := requestedSpeed", 1);
+        var editor = window.PartEditor;
+        editor.Editor.TextArea.Caret.Line = 1;
+
+        // Act
+        editor.NextChange();
+        var changeLine = editor.Editor.Document.GetText(editor.Editor.Document.GetLineByNumber(editor.Editor.TextArea.Caret.Line));
+        editor.Revert();
+
+        // Assert
+        Assert.That(changeLine, Does.Contain("_targetSpeed"));
+        Assert.That((editor.Editor.Text, editor.HasUnsavedChanges), Is.EqualTo((editor.Base.Text, true)));
+        editor.Editor.Undo();
+        Assert.That(editor.Editor.Text, Does.Contain("Ramp();"));
+        window.Close();
+    }
+
+    [AvaloniaTest]
+    public async Task Test_EditAtCaretAndPartTitle_OpenTheEditorOnThatPart()
+    {
+        // Arrange
+        var window = await ShowConveyorAsync();
+        var view = window.Compare.NewEditor;
+        var lines = view.Document.Lines.Select(line => view.Document.GetText(line)).ToList();
+        view.TextArea.Caret.Line = lines.FindIndex(line => line.Contains("_targetSpeed := requestedSpeed", StringComparison.Ordinal)) + 1;
+
+        // Act
+        window.Compare.EditAtCaret();
+        var atCaret = window.PartEditor.Title;
+        PressKey(window, Key.Escape, RawInputModifiers.None);
+        var rampTitle = lines.FindLastIndex(lines.FindIndex(line => line.Contains("_speed + 0.05", StringComparison.Ordinal)), line => line == " Body");
+        window.Compare.EditPartTitledAt(rampTitle);
+        Dispatcher.UIThread.RunJobs();
+
+        // Assert
+        Assert.That(atCaret, Is.EqualTo("Method FB_Conveyor.UpdateSpeed · Body"));
+        Assert.That((window.PartEditor.Title, window.PartEditor.Editor.TextArea.Caret.Line), Is.EqualTo(("Method FB_Conveyor.Ramp · Body", 1)));
+        window.Close();
+    }
+
+    [AvaloniaTest]
+    public async Task Test_PartEditor_TypeUndoRedoAndSave_WritesTheFileAndKeepsTheHistory()
+    {
+        // Arrange
+        var window = await ShowConveyorAsync();
+        EditLine(window, "_speed + 0.05", 1);
+        var editor = window.PartEditor.Editor;
+        var start = editor.Document.GetLineByNumber(editor.TextArea.Caret.Line).Offset;
+
+        // Act
+        editor.Document.Insert(start, "    _ramps := _ramps + 1;\n    _lastRamp := _speed;\n");
+        editor.Undo();
+        var undone = editor.Text;
+        editor.Redo();
+        PressKey(window, Key.S, CommandKey);
+        await window.LoadAsync();
+
+        // Assert
+        Assert.That(undone, Does.Not.Contain("_ramps"));
+        Assert.That(File.ReadAllText(Path.Combine(_root, ConveyorPath)), Does.Contain("    _ramps := _ramps + 1;\r\n    _lastRamp := _speed;\r\n"));
+        Assert.That(window.PartEditor.HasUnsavedChanges, Is.False);
+        Assert.That(editor.CanUndo, Is.True);
+        PressKey(window, Key.Escape, RawInputModifiers.None);
+        Assert.That(window.Compare.IsVisible, Is.True);
+        Assert.That(window.Compare.Rows.Select(row => row.NewText), Does.Contain("    _lastRamp := _speed;"));
+        window.Close();
+    }
+
+    [AvaloniaTest]
+    public async Task Test_PartEditor_CloseWithUnsavedChanges_AsksAndDiscardsOnDontSave()
+    {
+        // Arrange
+        var window = await ShowConveyorAsync();
+        EditLine(window, "_speed + 0.05", 1);
+        var before = File.ReadAllText(Path.Combine(_root, ConveyorPath));
+        window.PartEditor.Editor.Document.Insert(0, "(* draft *)\n");
+
+        // Act
+        PressKey(window, Key.Escape, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        var dialog = window.OwnedWindows.OfType<ChoiceDialog>().Single();
+        var stillOpen = window.PartEditor.IsVisible;
+        dialog.Buttons.Single(button => (string?)button.Content == "Don't Save").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Dispatcher.UIThread.RunJobs();
+
+        // Assert
+        Assert.That(stillOpen, Is.True);
+        Assert.That((window.PartEditor.IsVisible, window.Compare.IsVisible), Is.EqualTo((false, true)));
+        Assert.That(File.ReadAllText(Path.Combine(_root, ConveyorPath)), Is.EqualTo(before));
+        window.Close();
+    }
+
+    private async Task<MainWindow> ShowConveyorAsync()
+    {
+        var window = new MainWindow(new CompareRequest(_root), null);
+        window.Show();
+        await window.LoadAsync();
+        window.Changes.SelectedItem = window.Changes.Items.Cast<TreeViewItem>().Single();
+        Dispatcher.UIThread.RunJobs();
+        return window;
+    }
+
+    // Asks to edit the first line of the diff's new side that holds the text.
+    private static void EditLine(MainWindow window, string text, int column)
+    {
+        var document = window.Compare.NewEditor.Document;
+        window.Compare.RequestEdit(document.Lines.ToList().FindIndex(line => document.GetText(line).Contains(text, StringComparison.Ordinal)), column);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void PressKey(Window window, Key key, RawInputModifiers modifiers)
+    {
+        window.KeyPress(key, modifiers, PhysicalKey.None, null);
+        Dispatcher.UIThread.RunJobs();
     }
 
     private static string ReadFixture(string fileName) =>

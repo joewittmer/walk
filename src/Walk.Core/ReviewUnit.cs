@@ -3,7 +3,8 @@ namespace Walk.Core;
 /// <summary>A named piece of a review unit, such as a method's declaration or its body.</summary>
 /// <param name="OpaqueNotice">When set, a change to this part is reported with this notice instead of a text diff.</param>
 /// <param name="FirstLine">The line of the file on which the part's text starts.</param>
-public sealed record UnitPart(string Name, string Text, string? OpaqueNotice = null, int FirstLine = 1);
+/// <param name="Source">Where the text is written in the file's content, or null when it can't be edited there.</param>
+public sealed record UnitPart(string Name, string Text, string? OpaqueNotice = null, int FirstLine = 1, Range? Source = null);
 
 /// <summary>
 /// The smallest thing a reviewer looks at on its own: a POU, a method, a property accessor, or a whole file.

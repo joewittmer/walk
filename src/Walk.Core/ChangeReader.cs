@@ -94,8 +94,10 @@ public sealed class ChangeReader(GitRepository repository, IReadOnlyList<IFileSp
         return result;
     }
 
-    public IFileSplitter SplitterFor(string path) =>
+    public static IFileSplitter SplitterFor(IReadOnlyList<IFileSplitter> splitters, string path) =>
         splitters.FirstOrDefault(candidate => candidate.CanSplit(path)) ?? WholeFileSplitter.Instance;
+
+    public IFileSplitter SplitterFor(string path) => SplitterFor(splitters, path);
 
     /// <param name="hunks">The uncommitted hunks of the tracked files, or null when nothing can be committed.</param>
     private async Task<IReadOnlyList<FileChange>> ReadAsync(

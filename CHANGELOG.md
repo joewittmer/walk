@@ -2,11 +2,13 @@
 
 ## Test Versions
 
-### 1.0.0.1
-
-- The /walk skill writes step titles that start with a verb, such as "Stop the master at zero", since each one becomes the step's commit message.
-
 ## Released Versions
+
+### 1.1.0.0
+
+- Edit code from the diff: a pencil on each part's title bar, the Edit button, F2 or a double-click opens the method, property or file in an editor. It marks changed lines, words and removals in the diff's colors, keeps the old side beside it side by side, and has a toolbar to save, undo, redo, step through changes and revert. Saving writes only that code back, in its own line endings and encoding, and walk saves nothing if the file changed outside walk.
+- /walk opens walk first, so the changes show within seconds and the steps appear once the walkthrough is saved.
+- /walk writes step titles that start with a verb, since each one becomes the step's commit message.
 
 ### 1.0.0.0
 

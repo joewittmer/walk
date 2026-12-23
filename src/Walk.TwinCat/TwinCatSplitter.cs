@@ -23,9 +23,10 @@ public sealed class TwinCatSplitter : IFileSplitter
     public IReadOnlyList<ReviewUnit> Split(string path, string content)
     {
         XDocument document;
+        var text = content.TrimStart('﻿');
         try
         {
-            document = XDocument.Parse(content.TrimStart('﻿'), LoadOptions.SetLineInfo);
+            document = XDocument.Parse(text, LoadOptions.SetLineInfo);
         }
         catch (XmlException)
         {
@@ -39,9 +40,10 @@ public sealed class TwinCatSplitter : IFileSplitter
             .ToDictionary(group => group.Key, group => group.ToList(), StringComparer.Ordinal);
 
         var units = new List<ReviewUnit>();
+        var code = new CodeLocator(content, content.Length - text.Length);
         foreach (var element in document.Root?.Elements() ?? [])
         {
-            AddUnits(element, null, lineIds, units);
+            AddUnits(element, null, lineIds, code, units);
         }
 
         return units;
@@ -51,6 +53,7 @@ public sealed class TwinCatSplitter : IFileSplitter
         XElement element,
         string? parentName,
         Dictionary<string, List<XElement>> lineIds,
+        CodeLocator code,
         List<ReviewUnit> units)
     {
         var ownName = (string?)element.Attribute("Name") ?? element.Name.LocalName;
@@ -60,13 +63,13 @@ public sealed class TwinCatSplitter : IFileSplitter
             element.Name.LocalName,
             name,
             (string?)element.Attribute("Id"),
-            ReadParts(element),
+            ReadParts(element, code),
             ReadMetadata(element),
             OwnedLines(element, lineIds.GetValueOrDefault(name) ?? [])));
 
         foreach (var child in element.Elements().Where(IsUnit))
         {
-            AddUnits(child, name, lineIds, units);
+            AddUnits(child, name, lineIds, code, units);
         }
     }
 
@@ -94,14 +97,14 @@ public sealed class TwinCatSplitter : IFileSplitter
         element.Attribute("Name") is not null
         && (element.Element("Declaration") is not null || element.Element("Implementation") is not null);
 
-    private static List<UnitPart> ReadParts(XElement element)
+    private static List<UnitPart> ReadParts(XElement element, CodeLocator code)
     {
         var parts = new List<UnitPart>();
 
         var declaration = element.Element("Declaration");
         if (declaration is not null)
         {
-            parts.Add(new UnitPart(Declaration, declaration.Value, FirstLine: TextLine(declaration)));
+            parts.Add(new UnitPart(Declaration, declaration.Value, FirstLine: TextLine(declaration), Source: code.SourceOf(declaration)));
         }
 
         var implementation = element.Element("Implementation");
@@ -109,7 +112,7 @@ public sealed class TwinCatSplitter : IFileSplitter
         {
             var structuredText = implementation.Element("ST");
             parts.Add(structuredText is not null
-                ? new UnitPart(Implementation, structuredText.Value, FirstLine: TextLine(structuredText))
+                ? new UnitPart(Implementation, structuredText.Value, FirstLine: TextLine(structuredText), Source: code.SourceOf(structuredText))
                 : new UnitPart(Implementation, implementation.ToString(), GraphicalNotice, LineOf(implementation)));
         }
 
@@ -163,6 +166,50 @@ public sealed class TwinCatSplitter : IFileSplitter
         }
 
         return metadata;
+    }
+
+    /// <summary>
+    /// Finds where a code element's text is written in the file: inside its one CDATA section, which the XML reader
+    /// places at the section's first character. Text found anywhere else, or not as the reader read it, is left
+    /// uneditable rather than risk writing an edit into the wrong place.
+    /// </summary>
+    private sealed class CodeLocator(string content, int start)
+    {
+        private const string CDataEnd = "]]>";
+
+        private readonly List<int> _lineStarts = LineStarts(content, start);
+
+        public Range? SourceOf(XElement element)
+        {
+            if (element.Nodes().ToList() is not [XCData section])
+            {
+                return null;
+            }
+
+            var position = (IXmlLineInfo)section;
+            var first = _lineStarts[position.LineNumber - 1] + position.LinePosition - 1;
+            var end = content.IndexOf(CDataEnd, first, StringComparison.Ordinal);
+            var readsAsTheSection = end >= 0 && AsXmlReadsIt(content[first..end]) == section.Value;
+            return readsAsTheSection ? first..end : null;
+        }
+
+        // An XML reader turns every CR LF and lone CR into LF.
+        private static string AsXmlReadsIt(string text) => text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+
+        private static List<int> LineStarts(string content, int start)
+        {
+            var starts = new List<int> { start };
+            for (var index = start; index < content.Length; index++)
+            {
+                var isLineEnd = content[index] == '\n' || (content[index] == '\r' && (index + 1 == content.Length || content[index + 1] != '\n'));
+                if (isLineEnd)
+                {
+                    starts.Add(index + 1);
+                }
+            }
+
+            return starts;
+        }
     }
 
     private static void AddFolderPaths(XElement folder, string parentPath, List<string> paths)
