@@ -77,10 +77,14 @@ public sealed class GitRepository
         return null;
     }
 
-    /// <summary>The hunks between the revisions, or of the one revision against the working folder, for the given tracked files.</summary>
+    /// <summary>
+    /// The hunks between the revisions, or of the one revision against the working folder, for the given tracked
+    /// files. Pathspecs, if any, keep git from comparing the rest.
+    /// </summary>
     public async Task<IReadOnlyList<GitHunk>> HunksAsync(
         IReadOnlyList<string> revisions,
         IEnumerable<string> paths,
+        IReadOnlyList<string> pathspecs,
         CancellationToken cancellationToken)
     {
         var output = await RunRawAsync(
@@ -89,7 +93,7 @@ public sealed class GitRepository
             cancellationToken,
             [
                 "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames",
-                "--src-prefix=a/", "--dst-prefix=b/", .. revisions,
+                "--src-prefix=a/", "--dst-prefix=b/", .. revisions, "--", .. pathspecs,
             ]);
         return GitHunk.Parse(Encoding.Latin1.GetString(output), paths);
     }
@@ -125,6 +129,37 @@ public sealed class GitRepository
 
     public Task<string> ReadFileAsync(string revision, string path, CancellationToken cancellationToken) =>
         RunAsync(Root, cancellationToken, "show", $"{revision}:{path}");
+
+    /// <summary>Reads files as ReadFileAsync does, all of them with one git, as starting each git takes a while.</summary>
+    public async Task<IReadOnlyList<string>> ReadFilesAsync(
+        IReadOnlyList<(string Revision, string Path)> files,
+        CancellationToken cancellationToken)
+    {
+        if (files.Count == 0)
+        {
+            return [];
+        }
+
+        var requests = Encoding.UTF8.GetBytes(string.Concat(files.Select(file => $"{file.Revision}:{file.Path}\n")));
+        var output = await RunRawAsync(Root, requests, cancellationToken, "cat-file", "--batch");
+        var texts = new List<string>();
+        var position = 0;
+        foreach (var (revision, path) in files)
+        {
+            // Each file comes as "<object> blob <size>", its content and a newline; one that isn't there, as "<request> missing".
+            var headerEnd = Array.IndexOf(output, (byte)'\n', position);
+            var header = Encoding.UTF8.GetString(output, position, headerEnd - position);
+            if (header.Split(' ') is not [_, "blob", var size])
+            {
+                throw new GitException($"git cat-file could not read {revision}:{path}: {header}");
+            }
+
+            texts.Add(Text(output.AsSpan(headerEnd + 1, int.Parse(size))));
+            position = headerEnd + 1 + int.Parse(size) + 1;
+        }
+
+        return texts;
+    }
 
     public async Task<string> ReadWorkingFileAsync(string path, CancellationToken cancellationToken) =>
         await File.ReadAllTextAsync(System.IO.Path.Combine(Root, path), cancellationToken);
@@ -185,7 +220,12 @@ public sealed class GitRepository
         CancellationToken cancellationToken,
         params string[] arguments)
     {
-        var text = Encoding.UTF8.GetString(await RunRawAsync(workingDirectory, null, cancellationToken, arguments));
+        return Text(await RunRawAsync(workingDirectory, null, cancellationToken, arguments));
+    }
+
+    private static string Text(ReadOnlySpan<byte> output)
+    {
+        var text = Encoding.UTF8.GetString(output);
         return text.StartsWith('\ufeff') ? text[1..] : text;
     }
 

@@ -76,6 +76,9 @@ public sealed class MainWindow : Window
     private readonly DispatcherTimer _reloadTimer = new() { Interval = TimeSpan.FromMilliseconds(800) };
 
     private CancellationTokenSource? _loading;
+
+    // A commit walk makes reloads the changes itself; the watcher's reload for it would cancel that one and start over.
+    private bool _isCommitting;
     private FileSystemWatcher? _watcher;
     private CompareRequest _request;
     private string _editedPath = "";
@@ -914,7 +917,7 @@ public sealed class MainWindow : Window
             return;
         }
 
-        var (root, keys, message) = (_request.RepositoryPath, _approved.ToHashSet(StringComparer.Ordinal), _message.Text!.Trim());
+        var (root, files, keys, message) = (_request.RepositoryPath, _files, _approved.ToHashSet(StringComparer.Ordinal), _message.Text!.Trim());
         var step = _shownStep;
         // A commit made on a step belongs to it; one made under Changes, to every step whose changes it takes.
         var coveredSteps = step is not null
@@ -924,6 +927,7 @@ public sealed class MainWindow : Window
                 .Select(stepMark => stepMark.Step.Id)
                 .ToList();
         _commitPanel.IsEnabled = false;
+        _isCommitting = true;
         SetStatus("Committing…");
         try
         {
@@ -931,7 +935,7 @@ public sealed class MainWindow : Window
             {
                 var repository = await GitRepository.OpenAsync(root, CancellationToken.None);
                 var committer = new StepCommitter(repository, new ChangeReader(repository, TwinCatSplitters.All));
-                return await committer.CommitAsync(keys, message, CancellationToken.None);
+                return await committer.CommitAsync(files, keys, message, CancellationToken.None);
             });
             _lastCommit = $"{commit} {message}";
             _message.Text = "";
@@ -953,6 +957,7 @@ public sealed class MainWindow : Window
         }
         finally
         {
+            _isCommitting = false;
             _commitPanel.IsEnabled = true;
         }
     }
@@ -1281,15 +1286,24 @@ public sealed class MainWindow : Window
 
     private void OnFolderChanged(object sender, FileSystemEventArgs e)
     {
+        var relativePath = _watcher is null ? "" : Path.GetRelativePath(_watcher.Path, e.FullPath);
         // A folder's own timestamp changes whenever a file in it does; that file's event is enough.
         if (_watcher is null
-            || !AffectsChanges(Path.GetRelativePath(_watcher.Path, e.FullPath))
+            || !AffectsChanges(relativePath)
             || (e.ChangeType == WatcherChangeTypes.Changed && Directory.Exists(e.FullPath)))
         {
             return;
         }
 
-        Dispatcher.UIThread.Post(RestartReloadTimer);
+        var isNewCommit = relativePath == Path.Combine(".git", "logs", "HEAD");
+        Dispatcher.UIThread.Post(() =>
+        {
+            var isWalksOwnCommit = isNewCommit && _isCommitting;
+            if (!isWalksOwnCommit)
+            {
+                RestartReloadTimer();
+            }
+        });
     }
 
     private void RestartReloadTimer()

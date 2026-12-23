@@ -4,6 +4,10 @@
 
 ## Released Versions
 
+### 1.1.2.0
+
+- Commits are quicker: walk reads all the files it needs with one git, rereads only the approved files to commit them, and reloads once afterwards.
+
 ### 1.1.1.0
 
 - Opened without a repository, as from the Start menu, walk asks you to open one instead of showing git's error.

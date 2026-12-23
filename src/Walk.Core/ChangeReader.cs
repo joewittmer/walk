@@ -12,25 +12,24 @@ public sealed class ChangeReader(GitRepository repository, IReadOnlyList<IFileSp
         if (stagedOnly)
         {
             var staged = await repository.DiffNameStatusAsync(["--cached"], pathspecs, cancellationToken);
-            return await ReadAsync(
-                staged,
-                null,
-                path => repository.ReadFileAsync("HEAD", path, cancellationToken),
-                path => repository.ReadFileAsync(GitRepository.Index, path, cancellationToken));
+            return await ReadAsync(staged, null, "HEAD", GitRepository.Index, cancellationToken);
         }
 
+        return await ReadWorkingAsync(pathspecs, await repository.UntrackedFilesAsync(pathspecs, cancellationToken), cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<FileChange>> ReadWorkingAsync(
+        IReadOnlyList<string> pathspecs,
+        IReadOnlyList<string> untracked,
+        CancellationToken cancellationToken)
+    {
         var tracked = await repository.DiffNameStatusAsync(["HEAD"], pathspecs, cancellationToken);
-        var untracked = await repository.UntrackedFilesAsync(pathspecs, cancellationToken);
         var paths = tracked.Concat(untracked.Select(path => new ChangedPath(ChangeKind.Added, path))).ToList();
         var hunks = tracked.Count == 0
             ? []
-            : await repository.HunksAsync(["HEAD"], tracked.Select(path => path.Path), cancellationToken);
+            : await repository.HunksAsync(["HEAD"], tracked.Select(path => path.Path), pathspecs, cancellationToken);
 
-        return await ReadAsync(
-            PairMovedFiles(paths),
-            hunks,
-            path => repository.ReadFileAsync("HEAD", path, cancellationToken),
-            path => repository.ReadWorkingFileAsync(path, cancellationToken));
+        return await ReadAsync(PairMovedFiles(paths), hunks, "HEAD", null, cancellationToken);
     }
 
     /// <summary>
@@ -40,23 +39,19 @@ public sealed class ChangeReader(GitRepository repository, IReadOnlyList<IFileSp
     /// </summary>
     public async Task<IReadOnlyList<FileChange>> ReadBranchAsync(string baseCommit, CancellationToken cancellationToken)
     {
-        var uncommitted = await ReadUncommittedAsync(false, [], cancellationToken);
-        var tracked = await repository.DiffNameStatusAsync([baseCommit], [], cancellationToken);
         var untracked = await repository.UntrackedFilesAsync([], cancellationToken);
+        var uncommitted = await ReadWorkingAsync([], untracked, cancellationToken);
+        var tracked = await repository.DiffNameStatusAsync([baseCommit], [], cancellationToken);
         var paths = PairMovedFiles(tracked.Concat(untracked.Select(path => new ChangedPath(ChangeKind.Added, path))).ToList());
 
         var modified = uncommitted.Where(file => file.Change == ChangeKind.Modified).Select(file => file.Path).ToList();
-        var committed = modified.Count == 0 ? [] : await repository.HunksAsync([baseCommit, "HEAD"], modified, cancellationToken);
+        var committed = modified.Count == 0 ? [] : await repository.HunksAsync([baseCommit, "HEAD"], modified, [], cancellationToken);
         var piecesByPath = uncommitted.ToDictionary(
             file => file.Path,
             file => file.Pieces.Select(piece => piece.OnLinesBefore(committed.Where(hunk => hunk.Path == file.Path).ToList())).ToList(),
             StringComparer.Ordinal);
 
-        var files = await ReadAsync(
-            paths,
-            null,
-            path => repository.ReadFileAsync(baseCommit, path, cancellationToken),
-            path => repository.ReadWorkingFileAsync(path, cancellationToken));
+        var files = await ReadAsync(paths, null, baseCommit, null, cancellationToken);
         var rangePaths = paths.Select(path => path.Path).ToHashSet(StringComparer.Ordinal);
         return files
             .Select(file => file with { Pieces = piecesByPath.GetValueOrDefault(file.Path) ?? [] })
@@ -100,19 +95,28 @@ public sealed class ChangeReader(GitRepository repository, IReadOnlyList<IFileSp
     public IFileSplitter SplitterFor(string path) => SplitterFor(splitters, path);
 
     /// <param name="hunks">The uncommitted hunks of the tracked files, or null when nothing can be committed.</param>
+    /// <param name="afterRevision">Where the files are read as changed; null reads them from the working folder.</param>
     private async Task<IReadOnlyList<FileChange>> ReadAsync(
         IReadOnlyList<ChangedPath> paths,
         IReadOnlyList<GitHunk>? hunks,
-        Func<string, Task<string>> readBefore,
-        Func<string, Task<string>> readAfter)
+        string beforeRevision,
+        string? afterRevision,
+        CancellationToken cancellationToken)
     {
+        var beforeTexts = new Queue<string>(await repository.ReadFilesAsync(
+            paths.Where(path => path.Change != ChangeKind.Added).Select(path => (beforeRevision, path.OldPath ?? path.Path)).ToList(),
+            cancellationToken));
+        var afterTexts = afterRevision is null ? null : new Queue<string>(await repository.ReadFilesAsync(
+            paths.Where(path => path.Change != ChangeKind.Deleted).Select(path => (afterRevision, path.Path)).ToList(),
+            cancellationToken));
         var changes = new List<FileChange>();
         foreach (var path in paths)
         {
             var splitter = SplitterFor(path.Path);
             var beforePath = path.OldPath ?? path.Path;
-            var beforeText = path.Change == ChangeKind.Added ? "" : await readBefore(beforePath);
-            var afterText = path.Change == ChangeKind.Deleted ? "" : await readAfter(path.Path);
+            var beforeText = path.Change == ChangeKind.Added ? "" : beforeTexts.Dequeue();
+            var afterText = path.Change == ChangeKind.Deleted ? ""
+                : afterTexts?.Dequeue() ?? await repository.ReadWorkingFileAsync(path.Path, cancellationToken);
 
             IReadOnlyList<ReviewUnit> before = path.Change == ChangeKind.Added ? [] : splitter.Split(beforePath, beforeText);
             IReadOnlyList<ReviewUnit> after = path.Change == ChangeKind.Deleted ? [] : splitter.Split(path.Path, afterText);

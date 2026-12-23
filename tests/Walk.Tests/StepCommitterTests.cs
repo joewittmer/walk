@@ -53,7 +53,7 @@ public class StepCommitterTests
         var approved = conveyor.Pieces.Where(piece => piece.Touches(renamed.OldLines, renamed.NewLines)).ToList();
 
         // Act
-        await committer.CommitAsync(approved.Select(piece => piece.Key).ToHashSet(), "rename clear faults", CancellationToken.None);
+        await committer.CommitAsync([conveyor], approved.Select(piece => piece.Key).ToHashSet(), "rename clear faults", CancellationToken.None);
 
         // Assert
         var remaining = (await reader.ReadUncommittedAsync(false, [], CancellationToken.None)).Single();
@@ -77,7 +77,7 @@ public class StepCommitterTests
         var approved = notes.Pieces.Single(piece => piece.Touches([], [new LineSpan(7, 7)]));
 
         // Act
-        await committer.CommitAsync(new HashSet<string> { approved.Key }, "add approved", CancellationToken.None);
+        await committer.CommitAsync([notes], new HashSet<string> { approved.Key }, "add approved", CancellationToken.None);
 
         // Assert
         Assert.That(GitOutput("show", "HEAD:notes.txt"), Is.EqualTo("one\ntwo\nthree\nfour\napproved\nfive\n"));
@@ -94,7 +94,7 @@ public class StepCommitterTests
         var approved = conveyor.Pieces.Where(piece => piece.Touches(pou.OldLines, pou.NewLines)).ToList();
 
         // Act
-        await committer.CommitAsync(approved.Select(piece => piece.Key).ToHashSet(), "declare target speed", CancellationToken.None);
+        await committer.CommitAsync([conveyor], approved.Select(piece => piece.Key).ToHashSet(), "declare target speed", CancellationToken.None);
 
         // Assert
         var committed = new TwinCatSplitter().Split(ConveyorPath, GitOutput("show", $"HEAD:{ConveyorPath}"));
@@ -121,7 +121,7 @@ public class StepCommitterTests
         var approved = conveyor.Pieces.Where(piece => piece.Touches(added.OldLines, added.NewLines)).ToList();
 
         // Act
-        await committer.CommitAsync(approved.Select(piece => piece.Key).ToHashSet(), "add creep", CancellationToken.None);
+        await committer.CommitAsync([conveyor], approved.Select(piece => piece.Key).ToHashSet(), "add creep", CancellationToken.None);
 
         // Assert
         Assert.That(conveyor.Pieces, Has.Count.EqualTo(2));
@@ -146,7 +146,7 @@ public class StepCommitterTests
             var file = files.Single();
             var unit = file.Units[0];
             var keys = file.Pieces.Where(piece => piece.Touches(unit.OldLines, unit.NewLines)).Select(piece => piece.Key);
-            await committer.CommitAsync(keys.ToHashSet(), unit.Name, CancellationToken.None);
+            await committer.CommitAsync(files, keys.ToHashSet(), unit.Name, CancellationToken.None);
             steps.Add(unit.Name);
 
             var committed = new TwinCatSplitter().Split(ConveyorPath, GitOutput("show", $"HEAD:{ConveyorPath}"));
@@ -169,6 +169,7 @@ public class StepCommitterTests
 
         // Act
         await committer.CommitAsync(
+            files,
             files.SelectMany(file => file.Pieces).Select(piece => piece.Key).ToHashSet(),
             "move the status type",
             CancellationToken.None);
@@ -186,11 +187,11 @@ public class StepCommitterTests
         WriteFile(StatusPath, Fixture.Read("ST_ConveyorStatus.before.TcDUT"));
         Git("add", StatusPath);
         var (committer, reader) = await CreateAsync();
-        var keys = (await reader.ReadUncommittedAsync(false, [], CancellationToken.None))
-            .SelectMany(file => file.Pieces).Select(piece => piece.Key).ToHashSet();
+        var files = await reader.ReadUncommittedAsync(false, [], CancellationToken.None);
+        var keys = files.SelectMany(file => file.Pieces).Select(piece => piece.Key).ToHashSet();
 
         // Act
-        var failure = Assert.ThrowsAsync<GitException>(() => committer.CommitAsync(keys, "everything", CancellationToken.None));
+        var failure = Assert.ThrowsAsync<GitException>(() => committer.CommitAsync(files, keys, "everything", CancellationToken.None));
 
         // Assert
         Assert.That(failure!.Message, Does.Contain(StatusPath));
@@ -204,16 +205,65 @@ public class StepCommitterTests
         // Arrange
         WriteFile(StatusPath, Fixture.Read("ST_ConveyorStatus.before.TcDUT"));
         var (committer, reader) = await CreateAsync();
-        var keys = (await reader.ReadUncommittedAsync(false, [], CancellationToken.None))
-            .SelectMany(file => file.Pieces).Select(piece => piece.Key).ToHashSet();
+        var files = await reader.ReadUncommittedAsync(false, [], CancellationToken.None);
+        var keys = files.SelectMany(file => file.Pieces).Select(piece => piece.Key).ToHashSet();
         WriteFile(StatusPath, Fixture.Read("ST_ConveyorStatus.before.TcDUT").Replace("BOOL", "INT", StringComparison.Ordinal));
 
         // Act
-        var failure = Assert.ThrowsAsync<GitException>(() => committer.CommitAsync(keys, "status", CancellationToken.None));
+        var failure = Assert.ThrowsAsync<GitException>(() => committer.CommitAsync(files, keys, "status", CancellationToken.None));
 
         // Assert
         Assert.That(failure!.Message, Does.Contain("Nothing approved"));
         Assert.That(GitOutput("log", "--format=%s"), Is.EqualTo("before\n"));
+    }
+
+    [Test]
+    public async Task Test_CommitAsync_OneOfTwoChangedFilesApproved_LeavesTheOtherUncommitted()
+    {
+        // Arrange
+        WriteFile(ConveyorPath, Fixture.Read("FB_Conveyor.after.TcPOU"));
+        WriteFile("Notes [draft].txt", "not approved\n");
+        var (committer, reader) = await CreateAsync();
+        var files = await reader.ReadUncommittedAsync(false, [], CancellationToken.None);
+        var keys = files.Single(file => file.Path == ConveyorPath).Pieces.Select(piece => piece.Key).ToHashSet();
+
+        // Act
+        await committer.CommitAsync(files, keys, "conveyor", CancellationToken.None);
+
+        // Assert
+        Assert.That(GitOutput("status", "--porcelain"), Is.EqualTo("?? \"Notes [draft].txt\"\n").Or.EqualTo("?? Notes [draft].txt\n"));
+    }
+
+    [Test]
+    public async Task Test_ReadFilesAsync_SeveralRevisions_ReadsEachAsGitShowDoes()
+    {
+        // Arrange
+        WriteFile("Notes [draft].txt", "staged\n");
+        Git("add", "Notes [draft].txt");
+        var repository = await GitRepository.OpenAsync(_root, CancellationToken.None);
+
+        // Act
+        var texts = await repository.ReadFilesAsync(
+            [("HEAD", StatusPath), (GitRepository.Index, "Notes [draft].txt"), ("HEAD", ConveyorPath)],
+            CancellationToken.None);
+
+        // Assert
+        Assert.That(texts[0], Is.EqualTo(await repository.ReadFileAsync("HEAD", StatusPath, CancellationToken.None)));
+        Assert.That(texts[1], Is.EqualTo(await repository.ReadFileAsync(GitRepository.Index, "Notes [draft].txt", CancellationToken.None)));
+        Assert.That(texts[2], Is.EqualTo(await repository.ReadFileAsync("HEAD", ConveyorPath, CancellationToken.None)));
+    }
+
+    [Test]
+    public async Task Test_ReadFilesAsync_MissingFile_Throws()
+    {
+        // Arrange
+        var repository = await GitRepository.OpenAsync(_root, CancellationToken.None);
+
+        // Act
+        var failure = Assert.ThrowsAsync<GitException>(() => repository.ReadFilesAsync([("HEAD", "missing.txt")], CancellationToken.None));
+
+        // Assert
+        Assert.That(failure!.Message, Does.Contain("HEAD:missing.txt"));
     }
 
     private async Task<(StepCommitter Committer, ChangeReader Reader)> CreateAsync()
