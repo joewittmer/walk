@@ -36,8 +36,11 @@ public sealed class ChangeReader(GitRepository repository, IReadOnlyList<IFileSp
     /// Compares where the branch started with the working folder, untracked files included, as a pull request with
     /// its cleanup on top. Only the uncommitted changes have pieces, placed on the base's lines; the rest was
     /// committed on the branch. A file the cleanup puts back as it was at the base shows its uncommitted change.
+    /// The cleanup alone, HEAD against the working folder, comes back too, as its steps are shown that way.
     /// </summary>
-    public async Task<IReadOnlyList<FileChange>> ReadBranchAsync(string baseCommit, CancellationToken cancellationToken)
+    public async Task<(IReadOnlyList<FileChange> Files, IReadOnlyList<FileChange> Uncommitted)> ReadBranchAsync(
+        string baseCommit,
+        CancellationToken cancellationToken)
     {
         var untracked = await repository.UntrackedFilesAsync([], cancellationToken);
         var uncommitted = await ReadWorkingAsync([], untracked, cancellationToken);
@@ -53,10 +56,11 @@ public sealed class ChangeReader(GitRepository repository, IReadOnlyList<IFileSp
 
         var files = await ReadAsync(paths, null, baseCommit, null, cancellationToken);
         var rangePaths = paths.Select(path => path.Path).ToHashSet(StringComparer.Ordinal);
-        return files
+        var branchFiles = files
             .Select(file => file with { Pieces = piecesByPath.GetValueOrDefault(file.Path) ?? [] })
             .Concat(uncommitted.Where(file => !rangePaths.Contains(file.Path)))
             .ToList();
+        return (branchFiles, uncommitted);
     }
 
     /// <summary>

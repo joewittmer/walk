@@ -32,7 +32,8 @@ On a branch with commits of its own, walk shows everything since the branch left
 that branch and how many commits are on top of it; hover over it for the list.
 
 Changes already committed are gray, with a grayed check, and can't be approved again. Only the uncommitted changes
-are approved and committed, so you can keep committing as the review goes.
+are approved and committed, so you can keep committing as the review goes. A step waiting to be committed shows its
+changes against your last commit, so an edit to lines the branch added still shows as its own change.
 
 ## Approve and commit
 

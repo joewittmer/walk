@@ -4,6 +4,10 @@
 
 ## Released Versions
 
+### 1.1.3.0
+
+- On a branch with commits, a step waiting to be committed shows its changes against the last commit, so an edit to lines the branch added, or a file put back as it was, shows as its own change. /walk numbers those steps' lines the same way.
+
 ### 1.1.2.0
 
 - Commits are quicker: walk reads all the files it needs with one git, rereads only the approved files to commit them, and reloads once afterwards.

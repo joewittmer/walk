@@ -60,6 +60,12 @@ public sealed class MainWindow : Window
     private readonly List<(Border Mark, WalkthroughStep Step, IReadOnlyList<ChangePiece> Pieces)> _stepMarks = [];
     private WalkthroughProgress? _progress;
     private IReadOnlyList<FileChange> _files = [];
+
+    // HEAD against the working folder; without a branch base, the same changes as _files.
+    private IReadOnlyList<FileChange> _uncommitted = [];
+
+    // Where the shown files come from: _files, or _uncommitted while a step waiting to be committed is shown.
+    private IReadOnlyList<FileChange> _shownFrom = [];
     private string? _lastCommit;
     private string _branchName = "";
 
@@ -79,6 +85,9 @@ public sealed class MainWindow : Window
 
     // A commit walk makes reloads the changes itself; the watcher's reload for it would cancel that one and start over.
     private bool _isCommitting;
+
+    // Then lines without changes to approve were committed on the branch.
+    private bool ShowsAgainstTheBase => _branchBase is not null && _shownFrom == _files;
     private FileSystemWatcher? _watcher;
     private CompareRequest _request;
     private string _editedPath = "";
@@ -116,12 +125,12 @@ public sealed class MainWindow : Window
             _settings.Layout = _compare.DiffLayout;
             _settings.Save();
         };
-        _compare.ColorsOf = (path, oldSide) => _files.FirstOrDefault(file => file.Path == path) is { } file
+        _compare.ColorsOf = (path, oldSide) => _shownFrom.FirstOrDefault(file => file.Path == path) is { } file
             ? CodeHighlighting.ColorsOf(file, oldSide)
             : null;
         _compare.ApprovalOf = (path, oldLines, newLines) => ShownPiecesAt(path, oldLines, newLines) is { Count: > 0 } pieces
             ? ApprovalOf(pieces)
-            : _branchBase is null ? null : Approval.Committed;
+            : ShowsAgainstTheBase ? Approval.Committed : null;
         _compare.ArrowClicked += (_, e) =>
         {
             if (_compare.BlockLines(e.Block) is ({ } path, var oldLines, var newLines))
@@ -470,7 +479,7 @@ public sealed class MainWindow : Window
         try
         {
             // The splitters parse XML and diff text, so keep that work off the UI thread.
-            var (root, branch, branchBase, files) = await Task.Run(() => ReadChangesAsync(request, loading.Token), loading.Token);
+            var (root, branch, branchBase, files, uncommitted) = await Task.Run(() => ReadChangesAsync(request, loading.Token), loading.Token);
             if (loading.IsCancellationRequested)
             {
                 return;
@@ -495,6 +504,7 @@ public sealed class MainWindow : Window
                 ? null
                 : WalkthroughProgress.Load(RepositoryData.ProgressFor(root), request.WalkthroughPath);
             _approved.IntersectWith(files.SelectMany(file => file.Pieces).Select(piece => piece.Key));
+            _uncommitted = uncommitted;
 
             ShowChanges(files);
             var unitCount = files.Sum(file => file.Units.Count);
@@ -559,17 +569,22 @@ public sealed class MainWindow : Window
     }
 
     /// <summary>The uncommitted changes, and on a branch with commits of its own, its changes since its base as well.</summary>
-    private static async Task<(string Root, string Branch, BranchBase? Base, IReadOnlyList<FileChange> Files)> ReadChangesAsync(
+    private static async Task<(string Root, string Branch, BranchBase? Base, IReadOnlyList<FileChange> Files, IReadOnlyList<FileChange> Uncommitted)> ReadChangesAsync(
         CompareRequest request,
         CancellationToken cancellationToken)
     {
         var repository = await GitRepository.OpenAsync(Path.GetFullPath(request.RepositoryPath), cancellationToken);
         var reader = new ChangeReader(repository, TwinCatSplitters.All);
         var branchBase = await repository.BranchBaseAsync(cancellationToken) is { Commits.Count: > 0 } found ? found : null;
-        var files = branchBase is null
-            ? await reader.ReadUncommittedAsync(stagedOnly: false, [], cancellationToken)
-            : await reader.ReadBranchAsync(branchBase.Commit, cancellationToken);
-        return (repository.Root, await repository.CurrentBranchAsync(cancellationToken), branchBase, files);
+        var branch = await repository.CurrentBranchAsync(cancellationToken);
+        if (branchBase is null)
+        {
+            var changes = await reader.ReadUncommittedAsync(stagedOnly: false, [], cancellationToken);
+            return (repository.Root, branch, null, changes, changes);
+        }
+
+        var (files, uncommitted) = await reader.ReadBranchAsync(branchBase.Commit, cancellationToken);
+        return (repository.Root, branch, branchBase, files, uncommitted);
     }
 
     private static string Count(int count, string noun) => count == 1 ? $"1 {noun}" : $"{count} {noun}s";
@@ -672,13 +687,13 @@ public sealed class MainWindow : Window
             };
             foreach (var step in chapter.Steps)
             {
-                var files = Pick(step);
-                var pieces = StepPieces(step, files);
+                var (from, files) = ViewOf(step);
+                var pieces = StepPieces(step, files, from);
                 var mark = new Border { Width = 12, Height = 12, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(1.5), VerticalAlignment = VerticalAlignment.Center };
                 // As many changes as Previous and Next page through once the step is open.
                 var rows = CompareRows.ForFiles(files, _compare.IgnoreWhitespace);
                 var changes = CompareRows.ChangeStarts(rows).Count(start =>
-                    CompareRows.FileLines(rows, start) is ({ } path, var oldLines, var newLines) && PiecesAt(path, oldLines, newLines).Intersect(pieces).Any());
+                    CompareRows.FileLines(rows, start) is ({ } path, var oldLines, var newLines) && PiecesAt(from, path, oldLines, newLines).Intersect(pieces).Any());
                 var count = new TextBlock
                 {
                     Text = changes switch { 0 => "", 1 => "1 change", _ => $"{changes} changes" },
@@ -766,28 +781,28 @@ public sealed class MainWindow : Window
         }
     }
 
-    private IReadOnlyList<ChangePiece> PiecesAt(string path, IReadOnlyList<LineSpan> oldLines, IReadOnlyList<LineSpan> newLines) =>
-        _files.FirstOrDefault(file => file.Path == path)?.Pieces.Where(piece => piece.Touches(oldLines, newLines)).ToList() ?? [];
+    private static IReadOnlyList<ChangePiece> PiecesAt(IReadOnlyList<FileChange> from, string path, IReadOnlyList<LineSpan> oldLines, IReadOnlyList<LineSpan> newLines) =>
+        from.FirstOrDefault(file => file.Path == path)?.Pieces.Where(piece => piece.Touches(oldLines, newLines)).ToList() ?? [];
 
     /// <summary>The pieces of the given files, or only those on their units where a file shows only some of them.</summary>
-    private IReadOnlyList<ChangePiece> PiecesOf(IEnumerable<FileChange> shownFiles) => shownFiles
-        .SelectMany(shown => _files.FirstOrDefault(file => file.Path == shown.Path) is not { } file ? []
+    private static IReadOnlyList<ChangePiece> PiecesOf(IEnumerable<FileChange> shownFiles, IReadOnlyList<FileChange> from) => shownFiles
+        .SelectMany(shown => from.FirstOrDefault(file => file.Path == shown.Path) is not { } file ? []
             : shown.Units.Count == file.Units.Count ? file.Pieces
             : file.Pieces.Where(piece => shown.Units.Any(unit => piece.Touches(unit.OldLines, unit.NewLines))))
         .Distinct()
         .ToList();
 
     // Other steps' changes in the methods a step shows are theirs to approve.
-    private IReadOnlyList<ChangePiece> StepPieces(WalkthroughStep step, IReadOnlyList<FileChange> shownFiles) => shownFiles
-        .SelectMany(shown => _files.FirstOrDefault(file => file.Path == shown.Path) is { } file
-            ? _walkthrough!.PiecesOf(step, file, PiecesOf([shown]))
+    private IReadOnlyList<ChangePiece> StepPieces(WalkthroughStep step, IReadOnlyList<FileChange> shownFiles, IReadOnlyList<FileChange> from) => shownFiles
+        .SelectMany(shown => from.FirstOrDefault(file => file.Path == shown.Path) is { } file
+            ? _walkthrough!.PiecesOf(step, file, PiecesOf([shown], from))
             : [])
         .ToList();
 
-    private IReadOnlyList<ChangePiece> ShownPieces() => _shownStep is { } step ? StepPieces(step, _shown) : PiecesOf(_shown);
+    private IReadOnlyList<ChangePiece> ShownPieces() => _shownStep is { } step ? StepPieces(step, _shown, _shownFrom) : PiecesOf(_shown, _shownFrom);
 
     private IReadOnlyList<ChangePiece> ShownPiecesAt(string path, IReadOnlyList<LineSpan> oldLines, IReadOnlyList<LineSpan> newLines) =>
-        PiecesAt(path, oldLines, newLines).Intersect(ShownPieces()).ToList();
+        PiecesAt(_shownFrom, path, oldLines, newLines).Intersect(ShownPieces()).ToList();
 
     // Approves the pieces, or takes the approval back when all of them were approved already.
     private void ToggleApproval(IReadOnlyList<ChangePiece> pieces)
@@ -962,7 +977,16 @@ public sealed class MainWindow : Window
         }
     }
 
-    private IReadOnlyList<FileChange> Pick(WalkthroughStep step) => step.Pick(_files, _progress?.Of(step.Id).Commits.Count > 0);
+    /// <summary>
+    /// The changes a step shows and where they come from. One waiting to be committed shows them against the last
+    /// commit, as /walk describes it; against the branch base, the branch's own new lines would swallow them.
+    /// </summary>
+    private (IReadOnlyList<FileChange> From, IReadOnlyList<FileChange> Files) ViewOf(WalkthroughStep step)
+    {
+        var uncommitted = step.Pick(_uncommitted);
+        var waitsForCommit = StepPieces(step, uncommitted, _uncommitted).Count > 0;
+        return waitsForCommit ? (_uncommitted, uncommitted) : (_files, step.Pick(_files, _progress?.Of(step.Id).Commits.Count > 0));
+    }
 
     // Once a step is committed, the review moves on to the next one.
     private void SelectStepAfter(WalkthroughStep step)
@@ -988,7 +1012,7 @@ public sealed class MainWindow : Window
         }
         else
         {
-            (_shown, _shownStep) = ([], null);
+            (_shown, _shownStep, _shownFrom) = ([], null, _files);
             _compare.Show("", []);
             ShowExplanation(null);
         }
@@ -1037,7 +1061,7 @@ public sealed class MainWindow : Window
     }
 
     // The part as it was before the change under review, or as it is now when the part didn't change.
-    private string BaseTextOf(string path, EditedPart part) => _files
+    private string BaseTextOf(string path, EditedPart part) => _shownFrom
         .Where(file => file.Path == path)
         .SelectMany(file => file.Units)
         .Where(unit => unit.Kind == part.UnitKind && unit.Name == part.UnitName)
@@ -1097,7 +1121,7 @@ public sealed class MainWindow : Window
 
     private void ShowFile(FileChange file, UnitChange? unit)
     {
-        (_shown, _shownStep) = ([unit is null ? file : file with { Units = [unit] }], null);
+        (_shown, _shownStep, _shownFrom) = ([unit is null ? file : file with { Units = [unit] }], null, _files);
         // The tree already says which file this is, and its rows name each method.
         _compare.Show("", CompareRows.ForFile(_shown[0], _compare.IgnoreWhitespace));
         ShowExplanation(null);
@@ -1105,9 +1129,9 @@ public sealed class MainWindow : Window
 
     private void ShowStep(WalkthroughStep step)
     {
-        var files = Pick(step);
-        (_shown, _shownStep) = (files, step);
-        if (StepPieces(step, files).Count == 0)
+        var (from, files) = ViewOf(step);
+        (_shown, _shownStep, _shownFrom) = (files, step, from);
+        if (StepPieces(step, files, from).Count == 0)
         {
             _progress?.MarkRead(step.Id);
         }
@@ -1166,8 +1190,8 @@ public sealed class MainWindow : Window
     private string DescribeShown(bool withDiff)
     {
         var text = new StringWriter();
-        text.WriteLine(_branchBase is { } branchBase
-            ? $"Repository {_request.RepositoryPath} on branch {_branchName}; the diff is where it left {branchBase.Branch} against the working folder: the changes committed on the branch, then the uncommitted ones."
+        text.WriteLine(ShowsAgainstTheBase
+            ? $"Repository {_request.RepositoryPath} on branch {_branchName}; the diff is where it left {_branchBase!.Branch} against the working folder: the changes committed on the branch, then the uncommitted ones."
             : $"Repository {_request.RepositoryPath} on branch {_branchName}; the diff is HEAD against the working folder.");
         if (_shownStep is { } step)
         {

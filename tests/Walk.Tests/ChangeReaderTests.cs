@@ -89,7 +89,7 @@ public class ChangeReaderTests
 
         // Act
         var branchBase = await repository.BranchBaseAsync(CancellationToken.None);
-        var files = await reader.ReadBranchAsync(branchBase!.Commit, CancellationToken.None);
+        var (files, _) = await reader.ReadBranchAsync(branchBase!.Commit, CancellationToken.None);
 
         // Assert
         Assert.That(branchBase.Commits, Has.Count.EqualTo(1));

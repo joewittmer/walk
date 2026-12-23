@@ -322,6 +322,54 @@ public class MainWindowTests
     }
 
     [AvaloniaTest]
+    public async Task Test_StepSelected_UncommittedOnTopOfBranchCommits_ShowsItAgainstTheLastCommit()
+    {
+        // Arrange
+        WriteFile("changelog.md", "# Log\n\n## Released\n");
+        WriteFile("Kept.txt", "kept\n");
+        Git("add", ".");
+        Git("commit", "--quiet", "-m", "base");
+        Git("checkout", "--quiet", "-b", "feature/jw/cleanup");
+        WriteFile("changelog.md", "# Log\n\n## 0.2\n- first\n- second\n\n## Released\n");
+        File.Delete(Path.Combine(_root, "Kept.txt"));
+        Git("add", ".");
+        Git("commit", "--quiet", "-m", "branch work");
+        WriteFile("Kept.txt", "kept\n");
+        WriteFile("changelog.md", "# Log\n\n## 0.2\n- first, reworded\n- second\n- third\n\n## Released\n");
+        var walkthroughPath = Path.Combine(_root + "-data", "walkthrough.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(walkthroughPath)!);
+        File.WriteAllText(walkthroughPath, """
+            {
+              "title": "Cleanup",
+              "overview": "Restore a file and reword the log.",
+              "chapters": [
+                { "title": "Cleanup", "steps": [
+                  { "id": "s01", "title": "Restore the kept file", "explain": "It comes back.",
+                    "select": [ { "file": "Kept.txt" }, { "file": "changelog.md", "old": [[4, 4]], "new": [[4, 4]] } ] },
+                  { "id": "s02", "title": "Log the third change", "explain": "A new bullet.",
+                    "select": [ { "file": "changelog.md", "new": [[6, 6]] } ] }
+                ] }
+              ]
+            }
+            """);
+        var window = new MainWindow(new CompareRequest(_root, walkthroughPath), null);
+        window.Show();
+        await window.LoadAsync();
+        var chapter = window.Steps.Items.Cast<TreeViewItem>().Single();
+
+        // Act
+        window.Steps.SelectedItem = chapter.Items[0];
+        Dispatcher.UIThread.RunJobs();
+
+        // Assert
+        var changed = window.Compare.Rows.Where(row => row.IsChange).Select(row => row.NewText.Trim()).ToList();
+        Assert.That(changed, Is.EquivalentTo(new[] { "kept", "- first, reworded", "- third" }));
+        var approvals = window.Compare.Blocks.Select(window.Compare.ApprovalOfBlock).ToList();
+        Assert.That(approvals, Is.EquivalentTo(new Approval?[] { Approval.None, Approval.None, null }), "the third bullet is the next step's");
+        window.Close();
+    }
+
+    [AvaloniaTest]
     public async Task Test_StepSelected_AlreadyCommitted_SuggestsWhatTheNewChangesUpdate()
     {
         // Arrange

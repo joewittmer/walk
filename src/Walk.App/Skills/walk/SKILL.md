@@ -27,10 +27,13 @@ saved.
   <base>..HEAD` lists no commits, the base is `HEAD` and only the uncommitted changes are reviewed.
 - `git log <base>..HEAD` for the branch's commits and what they say, `git status --short`, and `git diff <base>`
   (everything since the base, uncommitted changes included), plus every untracked file.
-- `git diff -U0 <base> -- <file>` gives the line numbers: in `@@ -a,b +c,d @@`, the removed lines are `a` to
-  `a+b-1` at the base and the added lines are `c` to `c+d-1` in the working file.
-- walk shows the changes already committed on the branch in green, as done. Only the uncommitted ones are approved
-  and committed: each hunk of `git diff -U0 HEAD` is one piece, approved and committed whole.
+- Keep the changes already committed on the branch and the uncommitted ones in separate steps. walk shows a step of
+  committed changes against the base, as done, and a step of uncommitted changes against `HEAD`. Only the
+  uncommitted ones are approved and committed: each hunk of `git diff -U0 HEAD` is one piece, approved and
+  committed whole.
+- Line numbers come from `git diff -U0 <base> -- <file>` for committed changes and from `git diff -U0 HEAD --
+  <file>` for uncommitted ones: in `@@ -a,b +c,d @@`, the removed lines are `a` to `a+b-1` at the base or `HEAD`,
+  and the added lines are `c` to `c+d-1` in the working file.
 - Read enough of the surrounding code to explain why each change is there, and note where each change sits: the
   method, and in a state machine the `CASE` state and step.
 
@@ -90,7 +93,8 @@ clone. Create the folder if it is missing.
   stands", not "The master stops at zero, ..." or "Close: the master stops at zero, ...". walk suggests it as the
   step's commit message, so it is a plain phrase with no colon; the chapter already names the topic.
 - `file` is the path from the repository root; its end is enough when it is unique.
-- `old` lists removed line ranges at the base, and `new` lists added line ranges in the working file. walk shows the
+- `old` lists removed line ranges, at the base for committed changes and at `HEAD` for uncommitted ones, and `new`
+  lists added line ranges in the working file. walk shows the
   methods and other objects those lines fall in. Leave both out to show the whole file.
 - `explain` teaches the code the step shows, and nothing else. walk shows every method or object the ranges fall
   in, so the reviewer reads the text beside that code. Go through the step's changes in the order they appear there,
@@ -112,7 +116,8 @@ Before saving the walkthrough where walk reads it, check every step against the 
   `explain` names are where those lines are, and every claim in `explain` and `check` matches code on that screen.
 - Every changed line on that screen is explained, or named as another step's. Nothing in `explain` or `check`
   describes code the step doesn't show, apart from the one-line pointers.
-- Every hunk from `git diff -U0 <base>`, and every untracked file, is in exactly one step.
+- Every file the branch's commits changed (`git diff --stat <base> HEAD`) is in a step, and every hunk of
+  `git diff -U0 HEAD` and every untracked file is in exactly one step.
 
 Fix what doesn't match, then save it in walk's folder. walk shows it within a second.
 
