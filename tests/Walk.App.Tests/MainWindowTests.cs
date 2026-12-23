@@ -75,6 +75,11 @@ public class MainWindowTests
         {
             Directory.Delete(_root + "-claude", true);
         }
+
+        if (Directory.Exists(_root + "-plain"))
+        {
+            Directory.Delete(_root + "-plain", true);
+        }
     }
 
     [AvaloniaTest]
@@ -839,6 +844,23 @@ public class MainWindowTests
 
         using var frame = window.CaptureRenderedFrame();
         frame!.Save(Path.Combine(folder, fileName));
+    }
+
+    [AvaloniaTest]
+    public async Task Test_LoadAsync_FolderOutsideARepository_AsksToOpenOneWithoutAnError()
+    {
+        // Arrange
+        var folder = Directory.CreateDirectory(_root + "-plain").FullName;
+        var window = new MainWindow(new CompareRequest(folder), null);
+        window.Show();
+
+        // Act
+        await window.LoadAsync();
+
+        // Assert
+        Assert.That(window.Status.Text, Is.EqualTo("Open a repository with File > Open Folder…"));
+        Assert.That(window.Changes.Items, Is.Empty);
+        window.Close();
     }
 
     [AvaloniaTest]

@@ -453,6 +453,12 @@ public sealed class MainWindow : Window
         var request = _request;
         _loading?.Cancel();
         var loading = _loading = new CancellationTokenSource();
+        if (!GitRepository.IsInRepository(request.RepositoryPath))
+        {
+            SetStatus("Open a repository with File > Open Folder…");
+            return;
+        }
+
         if (!quietly)
         {
             SetStatus("Reading changes…");

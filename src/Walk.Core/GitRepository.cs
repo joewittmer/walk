@@ -28,6 +28,20 @@ public sealed class GitRepository
 
     public string Root { get; }
 
+    /// <summary>Whether a folder is in a repository: it or a folder above it holds .git, a folder or a worktree's file.</summary>
+    public static bool IsInRepository(string path)
+    {
+        for (var folder = new DirectoryInfo(Path.GetFullPath(path)); folder is not null; folder = folder.Parent)
+        {
+            if (Path.Exists(Path.Combine(folder.FullName, ".git")))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     public static async Task<GitRepository> OpenAsync(string path, CancellationToken cancellationToken)
     {
         var root = await RunAsync(path, cancellationToken, "rev-parse", "--show-toplevel");

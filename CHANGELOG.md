@@ -4,6 +4,10 @@
 
 ## Released Versions
 
+### 1.1.1.0
+
+- Opened without a repository, as from the Start menu, walk asks you to open one instead of showing git's error.
+
 ### 1.1.0.0
 
 - Edit code from the diff: a pencil on each part's title bar, the Edit button, F2 or a double-click opens the method, property or file in an editor. It marks changed lines, words and removals in the diff's colors, keeps the old side beside it side by side, and has a toolbar to save, undo, redo, step through changes and revert. Saving writes only that code back, in its own line endings and encoding, and walk saves nothing if the file changed outside walk.
